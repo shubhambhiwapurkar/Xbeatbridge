@@ -43,6 +43,8 @@ class DjBrainTest {
         assertEquals(DjCommand.Style(ShowStyle.CONCERT), DjBrain.parseCommand("more energy!"))
         assertEquals(DjCommand.Style(ShowStyle.CHILL), DjBrain.parseCommand("less energy"))
         assertEquals(DjCommand.Strobe(false), DjBrain.parseCommand("no strobe please"))
+        assertEquals(DjCommand.Strobe(false), DjBrain.parseCommand("No strobes!"))
+        assertEquals(DjCommand.Strobe(true), DjBrain.parseCommand("strobes"))
         assertEquals(DjCommand.Colours(listOf("Ocean", "Deep sea")), DjBrain.parseCommand("make it blue"))
         assertEquals(DjCommand.Colours(listOf("Vaporwave")), DjBrain.parseCommand("vaporwave colours"))
         assertEquals(DjCommand.UseEffect(Effect.METEORS), DjBrain.parseCommand("meteors"))

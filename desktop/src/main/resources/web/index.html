@@ -355,6 +355,17 @@ input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* AI DJ card */
+.dj-now { font-size: 15px; font-weight: 650; }
+.dj-now small { display: block; color: var(--dim); font-weight: 500; font-size: 13px; margin-top: 2px; }
+.dj-pick { color: #FF8A3D; font-size: 13.5px; font-weight: 650; margin-top: 8px; }
+.dj-form { display: flex; gap: 8px; margin-top: 12px; }
+.dj-form input { flex: 1; min-width: 0; height: 48px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); font: inherit; font-size: 15px; padding: 0 14px; outline: none; }
+.dj-form input:focus { border-color: #FF8A3D; }
+.dj-form .btn { padding: 0 18px; }
+.dj-reply { color: #FF8A3D; font-size: 14px; font-weight: 650; margin-top: 10px; min-height: 1em; }
 </style>
 </head>
 <body>
@@ -437,6 +448,21 @@ input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 
       </div>
     </div>
 
+
+    <div class="card" id="djCard">
+      <div class="card-head"><h3>AI DJ</h3><span class="sub">experimental</span></div>
+      <div class="row" style="min-height:44px">
+        <div class="lbl">Match lights to each song<small>Picks style &amp; colours from what's playing</small></div>
+        <button class="switch" role="switch" id="djSwitch" aria-label="AI DJ"></button>
+      </div>
+      <div class="dj-now" id="djNow"></div>
+      <div class="dj-pick" id="djPick"></div>
+      <form class="dj-form" id="djForm" autocomplete="off">
+        <input id="djInput" type="text" enterkeyhint="send" placeholder="more energy · make it blue · skip">
+        <button class="btn accent-outline" type="submit">Send</button>
+      </form>
+      <div class="dj-reply" id="djReply"></div>
+    </div>
     <div class="card">
       <div class="card-head"><h3>Lights by</h3></div>
       <div class="seg" data-key="outputMode" style="--n:2; height:58px">
@@ -1444,6 +1470,42 @@ async function boot() {
   }
   startLoop();
 }
+
+/* ---- AI DJ card (talks to /api/dj and /api/command on the PC) ---- */
+(function () {
+  const sw = $('#djSwitch'), now = $('#djNow'), pick = $('#djPick'), reply = $('#djReply');
+  function render(d) {
+    const dj = d && d.dj;
+    if (!dj) { $('#djCard').classList.add('hidden'); return; }
+    $('#djCard').classList.remove('hidden');
+    sw.setAttribute('aria-checked', dj.enabled ? 'true' : 'false');
+    const t = dj.track;
+    now.innerHTML = t ? escapeHtml(t.title) + '<small>' + escapeHtml([t.artist, t.app].filter(Boolean).join(' · ')) + '</small>' : '';
+    const dec = dj.decision;
+    pick.textContent = dj.enabled && dec ? dec.style.charAt(0) + dec.style.slice(1).toLowerCase() + ' · ' + dec.palettes.join(' / ') + ' (' + dec.reason + ')' : '';
+  }
+  function escapeHtml(x) { return String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+  const base = applyState;
+  applyState = function (data) { base(data); try { render(data); } catch (e) {} };
+  sw.addEventListener('click', async () => {
+    const on = sw.getAttribute('aria-checked') !== 'true';
+    sw.setAttribute('aria-checked', String(on));
+    if (demo) { toast(on ? 'AI DJ on' : 'AI DJ off'); return; }
+    try { await stateCall('POST', '/api/dj', { enabled: on }); toast(on ? 'AI DJ on' : 'AI DJ off'); }
+    catch (e) { toast("Couldn't reach BeatBridge", true); markFailed(); }
+  });
+  $('#djForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const inp = $('#djInput'), text = inp.value.trim();
+    if (!text) return;
+    inp.value = ''; inp.blur();
+    if (demo) { reply.textContent = 'Demo: "' + text + '"'; return; }
+    reply.textContent = '…';
+    try { const r = await stateCall('POST', '/api/command', { text }); reply.textContent = r.reply || ''; }
+    catch (e) { reply.textContent = ''; toast("Couldn't reach BeatBridge", true); markFailed(); }
+  });
+})();
+
 boot();
 })();
 </script>

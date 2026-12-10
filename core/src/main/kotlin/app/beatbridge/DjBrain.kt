@@ -135,8 +135,9 @@ object DjBrain {
         if (has("skip", "next song", "next track", "change the song")) return DjCommand.Skip
         if (has("stop the show", "lights off", "stop lights")) return DjCommand.StopShow
         if (has("start the show", "lights on", "start lights")) return DjCommand.StartShow
-        if (has("no strobe", "stop strobe", "strobe off", "stop flashing", "no flashing")) return DjCommand.Strobe(false)
-        if (has("strobe", "strobes on")) return DjCommand.Strobe(true)
+        if (has("no strobe", "no strobes", "stop strobe", "stop strobes", "stop the strobe", "strobe off", "strobes off", "stop flashing", "no flashing", "no flashes"))
+            return DjCommand.Strobe(false)
+        if (has("strobe", "strobes", "strobes on")) return DjCommand.Strobe(true)
         if (has("flash", "boom")) return DjCommand.Flash
         if (has("auto show", "you choose", "your choice", "surprise me")) return DjCommand.AutoShow
         if (has("brighter", "more light", "turn it up", "louder lights")) return DjCommand.Brightness(+0.2f)

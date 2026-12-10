@@ -26,6 +26,8 @@ object RemoteServer {
         private set
     /** Bumped when a remote changes something, so the desktop UI recomposes. */
     val changes = MutableStateFlow(0)
+    /** Bumped when a second copy of the app asks this one to show its window. */
+    val showRequests = MutableStateFlow(0)
     private var server: HttpServer? = null
 
     fun start() {
@@ -69,8 +71,18 @@ object RemoteServer {
                         "shuffle" -> { DesktopShow.runner?.shuffle() ?: shuffleConfig(); DesktopConfig.autoShow = false; DesktopConfig.save() }
                         "flash" -> DesktopShow.runner?.requestFlash()
                         "next" -> DesktopShow.runner?.requestNextScene()
+                        "show" -> showRequests.value++
                     }
                     changes.value++
+                    sendJson(ex, state())
+                }
+                "/api/command" -> {
+                    // Free-text command for the DJ: {"text": "make it blue"} → {"reply": "...", state...}
+                    val reply = DesktopDj.command(json()["text"]?.toString().orEmpty())
+                    sendJson(ex, state() + ("reply" to reply))
+                }
+                "/api/dj" -> {
+                    json()["enabled"]?.let { DesktopDj.setEnabled(it == true) }
                     sendJson(ex, state())
                 }
                 "/api/device" -> {
@@ -110,6 +122,12 @@ object RemoteServer {
             "effects" to Effect.entries.map { mapOf("id" to it.name, "label" to it.label, "blurb" to it.blurb, "energy" to it.energy.name) },
             "palettes" to Palettes.all.map { p -> mapOf("name" to p.name, "colors" to p.argb.map { hex(it) }) },
             "styles" to ShowStyle.entries.map { mapOf("id" to it.name, "label" to it.label, "blurb" to it.blurb) },
+            "dj" to mapOf(
+                "enabled" to DesktopConfig.aiDj,
+                "track" to DesktopDj.track.value?.let { mapOf("title" to it.title, "artist" to it.artist, "app" to it.app) },
+                "decision" to DesktopDj.decision.value?.let { mapOf("style" to it.style.name, "palettes" to it.palettes, "reason" to it.reason) },
+                "reply" to DesktopDj.reply.value,
+            ),
         )
     }
 

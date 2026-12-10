@@ -48,14 +48,21 @@ import kotlinx.coroutines.flow.merge
  */
 fun main(args: Array<String>) {
     DesktopConfig.load()
+    if (!SingleInstance.acquire()) {
+        // Already running (e.g. started with Windows): bring that window forward and quit.
+        SingleInstance.showOther()
+        return
+    }
     RemoteServer.start()
     Network.start()
+    DesktopDj.start()
     if (DesktopConfig.autoStartShow) DesktopShow.start()
-    Runtime.getRuntime().addShutdownHook(Thread { DesktopShow.stop(); Network.stop(); RemoteServer.stop(); DesktopConfig.save() })
+    Runtime.getRuntime().addShutdownHook(Thread { DesktopDj.stop(); DesktopShow.stop(); Network.stop(); RemoteServer.stop(); DesktopConfig.save() })
 
     val startHidden = "--tray" in args
     application {
         var visible by remember { mutableStateOf(!startHidden) }
+        LaunchedEffect(Unit) { RemoteServer.showRequests.collect { if (it > 0) visible = true } }
         val running by DesktopShow.running.collectAsState()
         val quit = { DesktopShow.stop(); Network.stop(); RemoteServer.stop(); DesktopConfig.save(); exitApplication() }
 
@@ -87,7 +94,7 @@ fun main(args: Array<String>) {
 }
 
 enum class Screen(val label: String, val glyph: String) {
-    LIVE("Live", "◉"), EFFECTS("Effects", "✦"), COLOURS("Colours", "◐"),
+    LIVE("Live", "◉"), EFFECTS("Effects", "✦"), COLOURS("Colours", "◐"), DJ("AI DJ", "♫"),
     DEVICES("Lights", "◈"), REMOTE("Phone remote", "▣"), SETTINGS("Settings", "⚙")
 }
 
@@ -114,6 +121,7 @@ fun App() {
                     Screen.LIVE -> LiveScreen(version, bump)
                     Screen.EFFECTS -> EffectsScreen(version, bump)
                     Screen.COLOURS -> ColoursScreen(version, bump)
+                    Screen.DJ -> DjScreen(version, bump)
                     Screen.DEVICES -> DevicesScreen(version, bump)
                     Screen.REMOTE -> RemoteScreen()
                     Screen.SETTINGS -> SettingsScreen(version, bump)

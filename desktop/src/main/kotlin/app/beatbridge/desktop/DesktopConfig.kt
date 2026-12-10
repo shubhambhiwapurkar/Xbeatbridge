@@ -15,6 +15,8 @@ object DesktopConfig : ShowConfig() {
     @Volatile var minimizeToTray = true
     @Volatile var startWithWindows = false
     @Volatile var remotePort = 8787
+    @Volatile var aiDj = false                // experimental: match the show to each song
+    @Volatile var djFollowsSongs = true
 
     init {
         delayMs = 40          // wired speakers: much less latency than Bluetooth earphones
@@ -30,6 +32,7 @@ object DesktopConfig : ShowConfig() {
     override fun toMap(): MutableMap<String, Any?> = super.toMap().apply {
         put("audioInput", audioInput); put("autoStartShow", autoStartShow); put("minimizeToTray", minimizeToTray)
         put("startWithWindows", startWithWindows); put("remotePort", remotePort)
+        put("aiDj", aiDj); put("djFollowsSongs", djFollowsSongs)
     }
 
     override fun applyMap(m: Map<String, Any?>) {
@@ -39,6 +42,8 @@ object DesktopConfig : ShowConfig() {
         m["minimizeToTray"]?.let { minimizeToTray = bool(it) }
         m["startWithWindows"]?.let { startWithWindows = bool(it) }
         m["remotePort"]?.let { remotePort = num(it).toInt().coerceIn(1024, 65535) }
+        m["aiDj"]?.let { aiDj = bool(it) }
+        m["djFollowsSongs"]?.let { djFollowsSongs = bool(it) }
     }
 
     fun load() {

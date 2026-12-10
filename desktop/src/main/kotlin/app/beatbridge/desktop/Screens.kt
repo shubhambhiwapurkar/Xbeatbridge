@@ -35,6 +35,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -338,5 +341,66 @@ fun Tile(title: String, sub: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(title, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         SmallText(sub, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+// ---------------------------------------------------------------- AI DJ
+
+@Composable
+fun DjScreen(version: Int, bump: () -> Unit) {
+    val cfg = DesktopConfig
+    val track by DesktopDj.track.collectAsState()
+    val decision by DesktopDj.decision.collectAsState()
+    val reply by DesktopDj.reply.collectAsState()
+    val available by DesktopDj.available.collectAsState()
+    @Suppress("UNUSED_EXPRESSION") version
+    var cmd by remember { mutableStateOf("") }
+    Page {
+        H1("AI DJ", "Experimental: matches the lights to every song and takes your requests")
+        Card {
+            ToggleRow("AI DJ", "Picks the show style and colours for each new song (Auto Show keeps directing the beats)", cfg.aiDj) {
+                DesktopDj.setEnabled(it); bump()
+            }
+            ToggleRow("Follow every song", "Re-pick the look whenever the song changes", cfg.djFollowsSongs) { cfg.djFollowsSongs = it; changed(bump) }
+        }
+        Card(title = "Now playing") {
+            when {
+                track != null -> {
+                    Text(track!!.title, color = C.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    SmallText(listOf(track!!.artist, track!!.app).filter { it.isNotBlank() }.joinToString(" · "))
+                }
+                available == false -> SmallText("Windows isn't sharing what's playing on this PC. Commands below still work.")
+                else -> SmallText("Nothing yet. Play a song in Spotify, a browser or any media app.")
+            }
+            decision?.let { d ->
+                Spacer(Modifier.height(12.dp))
+                Text("${d.style.label} · ${d.palettes.joinToString(" / ")}", color = C.accentB, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                SmallText(d.reason)
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    d.palettes.take(4).forEach { PaletteBar(Palettes.byName(it), Modifier.width(90.dp).height(10.dp)) }
+                }
+            }
+            if (track != null) {
+                Spacer(Modifier.height(12.dp))
+                PillButton("Re-pick for this song") { DesktopDj.retune() }
+            }
+        }
+        Card(title = "Tell the DJ", subtitle = "\"more energy\", \"calm it down\", \"make it purple\", \"no strobes\", \"meteors\", \"skip\", \"play Daft Punk\"") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val send = { if (cmd.isNotBlank()) { DesktopDj.command(cmd); cmd = ""; bump() } }
+                BasicTextField(
+                    cmd, { cmd = it.replace("\n", "") }, singleLine = true,
+                    textStyle = TextStyle(color = C.text, fontSize = 15.sp), cursorBrush = SolidColor(C.accentB),
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(C.surface2).padding(12.dp)
+                        .onPreviewKeyEvent { e -> if (e.key == androidx.compose.ui.input.key.Key.Enter && e.type == androidx.compose.ui.input.key.KeyEventType.KeyUp) { send(); true } else false },
+                    decorationBox = { inner -> if (cmd.isEmpty()) Text("Type a request…", color = C.dim, fontSize = 15.sp); inner() },
+                )
+                Spacer(Modifier.width(10.dp))
+                PillButton("Send", primary = true) { send() }
+            }
+            if (reply.isNotBlank()) Text(reply, color = C.accentB, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+            SmallText("The phone remote has the same box. On Android, the DJ also uses the phone's built-in AI (Gemini Nano) and voice.",
+                modifier = Modifier.padding(top = 10.dp))
+        }
     }
 }

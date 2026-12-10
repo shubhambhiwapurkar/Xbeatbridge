@@ -19,7 +19,6 @@ import threading
 import time
 import urllib.request
 import wave
-import winsound
 
 
 def make_wav(path, seconds, pulses=False):
@@ -42,10 +41,37 @@ def make_wav(path, seconds, pulses=False):
 
 
 def play_async(path):
-    threading.Thread(target=lambda: winsound.PlaySound(path, winsound.SND_FILENAME), daemon=True).start()
+    """Plays a WAV on the default output through .NET's SoundPlayer in its own process (errors are printed)."""
+    cmd = "(New-Object Media.SoundPlayer '%s').PlaySync()" % path
+    return subprocess.Popen(["powershell", "-NoProfile", "-Command", cmd])
+
+
+def reference_loopback():
+    """Control experiment: record the same output with python-soundcard's WASAPI loopback.
+    If this also hears silence, the runner's audio (not our helper) is the problem."""
+    try:
+        import soundcard as sc
+    except Exception as e:
+        print("reference: soundcard not installed (%s)" % e)
+        return None
+    wav = os.path.join(tempfile.gettempdir(), "bb_ref.wav")
+    make_wav(wav, 4)
+    spk = sc.default_speaker()
+    print("reference: default speaker =", spk)
+    mic = sc.get_microphone(id=str(spk.name), include_loopback=True)
+    with mic.recorder(samplerate=48000) as rec:
+        pl = play_async(wav)
+        time.sleep(0.8)
+        data = rec.record(numframes=48000 * 2)
+        pl.wait(10)
+    rms = float((data ** 2).mean() ** 0.5)
+    print("reference: loopback RMS %.4f" % rms)
+    return rms > 0.01
 
 
 def test_helper(exe):
+    lst = subprocess.run([exe, "--list"], capture_output=True, text=True)
+    print("helper --list:", (lst.stdout + lst.stderr).strip())
     wav = os.path.join(tempfile.gettempdir(), "bb_tone.wav")
     make_wav(wav, 6)
     p = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -104,6 +130,12 @@ def test_app(exe):
 
 
 if __name__ == "__main__":
+    try:
+        ref = reference_loopback()
+    except Exception as e:
+        print("reference: error", e)
+        ref = None
+    print("REFERENCE:", {True: "PASS", False: "FAIL (runner plays no audible sound)", None: "skipped"}[ref])
     ok = test_helper(sys.argv[1])
     print("HELPER:", "PASS" if ok else "FAIL")
     if len(sys.argv) > 2:
