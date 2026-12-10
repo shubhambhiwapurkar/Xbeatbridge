@@ -1,0 +1,1444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B0D12">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="BeatBridge">
+<meta name="format-detection" content="telephone=no">
+<title>BeatBridge Remote</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1'%3E%3Cstop offset='0' stop-color='%23FF3D7F'/%3E%3Cstop offset='1' stop-color='%23FF8A3D'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%230B0D12'/%3E%3Cg fill='url(%23g)'%3E%3Crect x='12' y='26' width='7' height='12' rx='3.5'/%3E%3Crect x='23' y='16' width='7' height='32' rx='3.5'/%3E%3Crect x='34' y='21' width='7' height='22' rx='3.5'/%3E%3Crect x='45' y='12' width='7' height='40' rx='3.5'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #0B0D12;
+  --card: #151922;
+  --surface: #1F2430;
+  --border: #2A3040;
+  --text: #F1F3F8;
+  --dim: #8E95A5;
+  --a1: #FF3D7F;
+  --a2: #FF8A3D;
+  --accent: linear-gradient(90deg, #FF3D7F, #FF8A3D);
+  --ok: #3DDC97;
+  --chill: #5AB8FF;
+  --groove: #B57BFF;
+  --peak: #FF5C7A;
+  --radius: 20px;
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --tabbar-h: 64px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html { background: var(--bg); color-scheme: dark; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  font-size: 15px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: none;
+}
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation; }
+button:focus { outline: none; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--a2); outline-offset: 2px; }
+h1, h2, h3, p { margin: 0; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* ---------- App bar ---------- */
+.appbar {
+  position: sticky; top: 0; z-index: 20;
+  padding: calc(var(--sat) + 10px) calc(var(--sar) + 16px) 10px calc(var(--sal) + 16px);
+  display: flex; align-items: center; gap: 10px;
+  background: rgba(11, 13, 18, .82);
+  -webkit-backdrop-filter: saturate(160%) blur(18px);
+  backdrop-filter: saturate(160%) blur(18px);
+  border-bottom: 1px solid transparent;
+  transition: border-color .25s;
+}
+.appbar.scrolled { border-bottom-color: rgba(42, 48, 64, .7); }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.logo { width: 34px; height: 34px; border-radius: 11px; background: var(--card); border: 1px solid var(--border); display: grid; place-items: center; flex: none; }
+.brand h1 { font-size: 21px; font-weight: 750; letter-spacing: -.02em; white-space: nowrap; }
+.demo-badge {
+  display: none; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 999px; color: var(--a2); background: rgba(255, 138, 61, .12); border: 1px solid rgba(255, 138, 61, .3);
+}
+body.demo .demo-badge { display: inline-block; }
+.chip-dev {
+  display: inline-flex; align-items: center; gap: 8px; flex: none;
+  height: 36px; padding: 0 14px 0 12px; border-radius: 999px;
+  background: var(--card); border: 1px solid var(--border);
+  font-size: 13.5px; font-weight: 600; white-space: nowrap;
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+.dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(61, 220, 151, .18); }
+.dot.off { background: #4A5163; }
+
+/* ---------- Offline banner ---------- */
+.banner {
+  position: fixed; left: 50%; top: calc(var(--sat) + 62px); z-index: 30;
+  transform: translate(-50%, -16px); opacity: 0; pointer-events: none;
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 16px; border-radius: 999px;
+  background: #2A1A22; border: 1px solid rgba(255, 92, 122, .45); color: #FFD3DC;
+  font-size: 14px; font-weight: 600; white-space: nowrap;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+  transition: opacity .25s, transform .3s var(--ease);
+}
+.banner.show { opacity: 1; transform: translate(-50%, 0); }
+.spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255, 211, 220, .3); border-top-color: #FFD3DC; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- Layout ---------- */
+main {
+  padding: 6px calc(var(--sar) + 16px) calc(var(--tabbar-h) + var(--sab) + 28px) calc(var(--sal) + 16px);
+  max-width: 640px; margin: 0 auto;
+}
+.panel { display: none; flex-direction: column; gap: 14px; animation: fadeUp .32s var(--ease); }
+.panel.active { display: flex; }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.page-title { padding: 6px 4px 2px; }
+.page-title h2 { font-size: 28px; font-weight: 760; letter-spacing: -.02em; }
+.page-title p { color: var(--dim); font-size: 14px; margin-top: 2px; }
+
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.card-head h3 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.card-head .sub { font-size: 13px; color: var(--dim); }
+.eyebrow { font-size: 11.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+.hint { font-size: 13px; color: var(--dim); margin-top: 10px; line-height: 1.45; }
+
+/* ---------- Hero / preview ---------- */
+.hero { padding: 16px 16px 18px; position: relative; overflow: hidden; }
+.hero-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.status { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; color: var(--dim); }
+.status .dot.on { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(61, 220, 151, 0); } }
+.section-pill {
+  font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border); color: var(--text);
+  transition: color .3s, border-color .3s, background .3s;
+}
+.strip-wrap { position: relative; border-radius: 14px; background: #07080C; border: 1px solid #1B2030; overflow: hidden; }
+#leds { display: block; width: 100%; height: 58px; }
+.spec-wrap { position: relative; margin-top: 12px; border-radius: 14px; overflow: hidden; }
+#spectrum { display: block; width: 100%; height: 124px; }
+.idle-note {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 13px; color: var(--dim); pointer-events: none; opacity: 0; transition: opacity .3s;
+}
+.hero.idle .idle-note { opacity: 1; }
+.scene {
+  margin-top: 14px; font-size: 16px; font-weight: 700; line-height: 1.35; letter-spacing: -.005em;
+  background: var(--accent); -webkit-background-clip: text; background-clip: text; color: transparent;
+  min-height: 1.35em;
+}
+.scene-label { font-size: 12px; color: var(--dim); margin-top: 12px; font-weight: 600; letter-spacing: .02em; }
+
+/* ---------- Big start button ---------- */
+.big-btn {
+  position: relative; width: 100%; height: 64px; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  font-size: 18px; font-weight: 750; letter-spacing: .005em; color: #fff;
+  background: var(--accent);
+  box-shadow: 0 12px 32px -10px rgba(255, 61, 127, .65), inset 0 1px 0 rgba(255, 255, 255, .25);
+  transition: transform .15s var(--ease), box-shadow .3s, background .3s;
+}
+.big-btn:active { transform: scale(.975); }
+.big-btn.running {
+  background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--accent) border-box;
+  border: 2px solid transparent;
+  box-shadow: 0 10px 30px -14px rgba(255, 61, 127, .6);
+}
+.big-btn .ico { width: 22px; height: 22px; }
+.big-btn.running .ico-play, .big-btn:not(.running) .ico-stop { display: none; }
+
+/* ---------- Segmented ---------- */
+.seg {
+  position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 4px; height: 50px;
+}
+.seg .thumb {
+  position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / var(--n, 2)); border-radius: 10px;
+  background: var(--accent); box-shadow: 0 4px 14px -4px rgba(255, 61, 127, .6);
+  transform: translateX(calc(var(--i, 0) * 100%)); transition: transform .3s var(--ease);
+}
+.seg button { position: relative; z-index: 1; font-size: 14.5px; font-weight: 650; color: var(--dim); border-radius: 10px; transition: color .2s; padding: 0 6px; line-height: 1.15; }
+.seg button.on { color: #fff; }
+.seg button small { display: block; font-size: 11px; font-weight: 600; opacity: .8; }
+
+/* ---------- Chips ---------- */
+.chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.chip {
+  height: 42px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border);
+  font-size: 14px; font-weight: 650; color: var(--text); transition: background .2s, border-color .2s, transform .12s;
+}
+.chip:active { transform: scale(.96); }
+.chip.on { background: var(--accent); border-color: transparent; color: #fff; }
+.blurb { font-size: 13.5px; color: var(--dim); margin: 12px 2px 0; min-height: 1.4em; }
+
+/* ---------- Rows, toggles ---------- */
+.row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 56px; }
+.row + .row { border-top: 1px solid var(--border); }
+.row .lbl { font-size: 15.5px; font-weight: 600; }
+.row .lbl small { display: block; font-size: 12.5px; font-weight: 500; color: var(--dim); margin-top: 1px; }
+.divider { height: 1px; background: var(--border); margin: 14px -18px; }
+.switch {
+  position: relative; width: 52px; height: 32px; border-radius: 999px; flex: none;
+  background: #343B4D; transition: background .25s;
+}
+.switch::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .35); transition: transform .25s var(--ease);
+}
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"]::after { transform: translateX(20px); }
+.switch[disabled] { opacity: .45; }
+
+.btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.btn {
+  height: 50px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border);
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: 15px; font-weight: 650; transition: transform .12s, background .2s;
+}
+.btn:active { transform: scale(.97); background: #262C3A; }
+.btn svg { width: 19px; height: 19px; flex: none; }
+.btn.accent-outline { background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--accent) border-box; border: 1.5px solid transparent; }
+.btn.wide { width: 100%; margin-top: 14px; }
+
+.now {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--border); width: 100%; text-align: left;
+}
+.now .swatch { width: 40px; height: 40px; border-radius: 11px; flex: none; }
+.now .meta { flex: 1; min-width: 0; }
+.now .meta b { display: block; font-size: 15.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.now .meta span { font-size: 12.5px; color: var(--dim); }
+.chev { width: 18px; height: 18px; color: var(--dim); flex: none; }
+
+/* ---------- Sliders ---------- */
+.slider { padding: 8px 0 4px; }
+.slider + .slider { margin-top: 6px; }
+.slider-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.slider-top .lbl { font-size: 15px; font-weight: 600; }
+.slider-top .lbl small { color: var(--dim); font-weight: 500; font-size: 12.5px; margin-left: 4px; }
+.slider-top .val { font-size: 14.5px; font-weight: 700; color: var(--a2); font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
+input[type=range] {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 40px; margin: 2px 0 0; background: transparent;
+  --p: 50%; touch-action: pan-y; cursor: pointer;
+}
+input[type=range]::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 3px;
+  background: linear-gradient(90deg, var(--a1), var(--a2)) 0 0 / var(--p) 100% no-repeat, var(--border);
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 28px; height: 28px; margin-top: -11px; border-radius: 50%;
+  background: #fff; border: 0; box-shadow: 0 2px 10px rgba(0, 0, 0, .45), 0 0 0 5px rgba(255, 110, 90, .0);
+  transition: box-shadow .2s, transform .15s;
+}
+input[type=range]:active::-webkit-slider-thumb { transform: scale(1.08); box-shadow: 0 2px 10px rgba(0, 0, 0, .45), 0 0 0 7px rgba(255, 100, 100, .18); }
+input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--border); }
+input[type=range]::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 2px 10px rgba(0, 0, 0, .45); }
+
+/* ---------- Devices ---------- */
+.dev { display: flex; align-items: center; gap: 12px; min-height: 64px; }
+.dev + .dev { border-top: 1px solid var(--border); }
+.dev-ico { width: 40px; height: 40px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); display: grid; place-items: center; flex: none; position: relative; }
+.dev-ico svg { width: 20px; height: 20px; color: var(--dim); }
+.dev-ico .dot { position: absolute; right: -2px; bottom: -2px; border: 2px solid var(--card); width: 12px; height: 12px; box-shadow: none; }
+.dev-meta { flex: 1; min-width: 0; }
+.dev-meta b { display: block; font-size: 15.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dev-meta span { font-size: 12.5px; color: var(--dim); }
+.dev-meta .off-tag { color: var(--peak); font-weight: 600; }
+.empty { color: var(--dim); font-size: 14px; padding: 12px 0 4px; text-align: center; }
+
+/* ---------- Notices ---------- */
+.notice {
+  display: none; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 16px;
+  background: rgba(90, 184, 255, .08); border: 1px solid rgba(90, 184, 255, .28); font-size: 13.5px; color: #CFE6FF;
+}
+.notice.show { display: flex; }
+.notice svg { width: 18px; height: 18px; flex: none; margin-top: 1px; color: var(--chill); }
+.notice button { color: var(--chill); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.notice.warm { background: rgba(255, 138, 61, .08); border-color: rgba(255, 138, 61, .3); color: #FFE1CC; }
+.notice.warm svg { color: var(--a2); }
+
+/* ---------- Effects grid ---------- */
+.group-h { display: flex; align-items: center; gap: 10px; margin: 8px 4px 0; font-size: 12px; font-weight: 800; letter-spacing: .12em; }
+.group-h::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.group-h .gdot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
+.group-h .count { color: var(--dim); font-weight: 600; letter-spacing: .02em; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tile {
+  position: relative; text-align: left; display: flex; flex-direction: column; gap: 4px;
+  min-height: 108px; padding: 14px 14px 12px; border-radius: 18px;
+  background: var(--card); border: 1.5px solid var(--border);
+  transition: transform .12s, border-color .2s, box-shadow .25s;
+}
+.tile:active { transform: scale(.97); }
+.tile b { font-size: 15px; font-weight: 700; letter-spacing: -.005em; padding-right: 18px; }
+.tile span {
+  font-size: 12.5px; color: var(--dim); line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.tile .bar { margin-top: auto; height: 5px; border-radius: 3px; opacity: .85; }
+.tile .edot { position: absolute; top: 17px; right: 14px; width: 7px; height: 7px; border-radius: 50%; }
+.tile.on {
+  background: linear-gradient(var(--card), var(--card)) padding-box, var(--accent) border-box;
+  border-color: transparent; box-shadow: 0 10px 26px -14px rgba(255, 61, 127, .8);
+}
+.tile.on b { color: #fff; }
+.tile.on .bar { opacity: 1; }
+
+/* ---------- Palettes ---------- */
+.pal { text-align: left; padding: 12px; border-radius: 18px; background: var(--card); border: 1.5px solid var(--border); display: flex; flex-direction: column; gap: 10px; transition: transform .12s, border-color .2s; }
+.pal:active { transform: scale(.97); }
+.pal .sw { height: 46px; border-radius: 11px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
+.pal .nm { display: flex; align-items: center; justify-content: space-between; font-size: 14.5px; font-weight: 650; padding: 0 2px; }
+.pal .ck { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); display: none; place-items: center; }
+.pal .ck svg { width: 12px; height: 12px; }
+.pal.on { background: linear-gradient(var(--card), var(--card)) padding-box, var(--accent) border-box; border-color: transparent; }
+.pal.on .ck { display: grid; }
+
+/* ---------- Tab bar ---------- */
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 25;
+  padding: 6px calc(var(--sar) + 10px) calc(var(--sab) + 6px) calc(var(--sal) + 10px);
+  background: rgba(14, 16, 22, .88);
+  -webkit-backdrop-filter: saturate(160%) blur(20px);
+  backdrop-filter: saturate(160%) blur(20px);
+  border-top: 1px solid var(--border);
+}
+.tabbar-in { display: grid; grid-template-columns: repeat(3, 1fr); max-width: 520px; margin: 0 auto; height: var(--tabbar-h); }
+.tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--dim); font-size: 12px; font-weight: 650; transition: color .2s; position: relative; }
+.tab svg { width: 26px; height: 26px; transition: transform .25s var(--ease); }
+.tab .pill-bg { position: absolute; top: 6px; width: 60px; height: 32px; border-radius: 999px; background: rgba(255, 61, 127, .14); opacity: 0; transform: scaleX(.6); transition: opacity .25s, transform .3s var(--ease); }
+.tab svg, .tab span { position: relative; }
+.tab.on { color: var(--text); }
+.tab.on .pill-bg { opacity: 1; transform: none; }
+.tab.on svg { color: var(--a1); }
+
+/* ---------- Toast ---------- */
+.toasts { position: fixed; left: 0; right: 0; bottom: calc(var(--tabbar-h) + var(--sab) + 24px); z-index: 40; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; padding: 0 16px; }
+.toast {
+  max-width: 100%; padding: 12px 18px; border-radius: 14px; font-size: 14.5px; font-weight: 600;
+  background: #262C3A; border: 1px solid #353D52; color: var(--text); box-shadow: 0 14px 34px rgba(0, 0, 0, .5);
+  display: flex; align-items: center; gap: 10px;
+  animation: toastIn .3s var(--ease);
+}
+.toast.out { animation: toastOut .25s ease forwards; }
+.toast .tdot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.toast.err .tdot { background: var(--peak); }
+@keyframes toastIn { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+@keyframes toastOut { to { opacity: 0; transform: translateY(8px) scale(.97); } }
+
+.foot { text-align: center; font-size: 12px; color: #5C6374; padding: 10px 0 0; }
+.hidden { display: none !important; }
+
+@media (min-width: 560px) {
+  .grid2.pals { grid-template-columns: repeat(3, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+</style>
+</head>
+<body>
+
+<header class="appbar" id="appbar">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24"><defs><linearGradient id="lg" x1="0" x2="1"><stop offset="0" stop-color="#FF3D7F"/><stop offset="1" stop-color="#FF8A3D"/></linearGradient></defs><g fill="url(#lg)"><rect x="2" y="9" width="3.4" height="6" rx="1.7"/><rect x="7.2" y="4" width="3.4" height="16" rx="1.7"/><rect x="12.4" y="7" width="3.4" height="10" rx="1.7"/><rect x="17.6" y="2" width="3.4" height="20" rx="1.7"/></g></svg>
+    </div>
+    <h1>BeatBridge</h1>
+    <span class="demo-badge" title="No BeatBridge server found: showing demo data">Demo</span>
+  </div>
+  <button class="chip-dev" id="devChip" aria-label="Devices">
+    <span class="dot" id="devDot"></span><span id="devChipText">…</span>
+  </button>
+</header>
+
+<div class="banner" id="offline" role="status" aria-live="polite"><span class="spinner"></span>Offline – reconnecting…</div>
+
+<main>
+  <!-- =================== LIVE =================== -->
+  <section class="panel active" id="tab-live" role="tabpanel" aria-label="Live">
+    <div class="card hero idle" id="hero">
+      <div class="hero-top">
+        <span class="status"><span class="dot" id="runDot"></span><span id="runText">Stopped</span></span>
+        <span class="section-pill" id="sectionPill">—</span>
+      </div>
+      <div class="strip-wrap"><canvas id="leds" aria-label="LED strip preview"></canvas></div>
+      <div class="spec-wrap">
+        <canvas id="spectrum" aria-label="Spectrum"></canvas>
+        <div class="idle-note">Tap Start to light things up</div>
+      </div>
+      <div class="scene-label">NOW PLAYING</div>
+      <div class="scene" id="sceneText" aria-live="polite">—</div>
+    </div>
+
+    <button class="big-btn" id="startBtn">
+      <svg class="ico ico-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6v12.8c0 .8.9 1.3 1.6.9l10-6.4c.6-.4.6-1.4 0-1.8l-10-6.4C8.9 4.3 8 4.8 8 5.6z"/></svg>
+      <svg class="ico ico-stop" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
+      <span id="startText">Start light show</span>
+    </button>
+
+    <div class="card" id="showCard">
+      <div class="card-head"><h3>Show</h3><span class="sub" id="showSub"></span></div>
+      <div class="seg" data-key="autoShow" style="--n:2">
+        <span class="thumb"></span>
+        <button data-value="true">Auto Show</button>
+        <button data-value="false">Manual</button>
+      </div>
+
+      <div id="autoBox">
+        <div style="height:14px"></div>
+        <div class="chips" id="styleChips"></div>
+        <p class="blurb" id="styleBlurb"></p>
+        <div class="divider"></div>
+        <div class="row" style="min-height:44px">
+          <div class="lbl">Strobe &amp; flashes<small>Hard strobes on build-ups and drops</small></div>
+          <button class="switch" role="switch" data-key="allowStrobe" aria-label="Strobe and flashes"></button>
+        </div>
+        <div class="btn-row">
+          <button class="btn accent-outline" id="nextBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l8 7-8 7z"/><path d="M19 5v14"/></svg>Next scene
+          </button>
+          <button class="btn" id="flashBtn">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2 4 13.5h6.5L9.5 22 20 9.5h-6.6z"/></svg>Flash
+          </button>
+        </div>
+      </div>
+
+      <div id="manualBox" class="hidden">
+        <div style="height:14px"></div>
+        <button class="now" id="nowBtn">
+          <span class="swatch" id="nowSwatch"></span>
+          <span class="meta"><b id="nowName">—</b><span>Tap to pick an effect</span></span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <button class="btn wide accent-outline" id="shuffleBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>Shuffle
+        </button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Lights by</h3></div>
+      <div class="seg" data-key="outputMode" style="--n:2; height:58px">
+        <span class="thumb"></span>
+        <button data-value="DDP">Phone/PC effects<small>DDP</small></button>
+        <button data-value="SOUND_SYNC">WLED effects<small>Sound Sync</small></button>
+      </div>
+      <p class="hint" id="modeHint"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Quick controls</h3></div>
+      <div class="slider">
+        <div class="slider-top"><span class="lbl">Brightness</span><span class="val" data-out="brightness"></span></div>
+        <input type="range" min="0" max="1" step="0.01" data-key="brightness" data-fmt="pct" aria-label="Brightness">
+      </div>
+      <div class="slider">
+        <div class="slider-top"><span class="lbl">Sensitivity</span><span class="val" data-out="sensitivity"></span></div>
+        <input type="range" min="0" max="1" step="0.01" data-key="sensitivity" data-fmt="pct" aria-label="Sensitivity">
+      </div>
+      <div class="slider">
+        <div class="slider-top"><span class="lbl">Delay<small>Bluetooth / latency</small></span><span class="val" data-out="delayMs"></span></div>
+        <input type="range" min="0" max="600" step="5" data-key="delayMs" data-fmt="ms" aria-label="Bluetooth delay">
+      </div>
+      <p class="hint">Flashes before the kick? Raise the delay. After it? Lower it. Bluetooth speakers usually need 150–300 ms.</p>
+    </div>
+
+    <div class="card" id="devicesCard">
+      <div class="card-head"><h3>Devices</h3><span class="sub" id="devSub"></span></div>
+      <div id="deviceList"></div>
+    </div>
+
+    <p class="foot" id="foot">BeatBridge Remote</p>
+  </section>
+
+  <!-- =================== EFFECTS =================== -->
+  <section class="panel" id="tab-effects" role="tabpanel" aria-label="Effects">
+    <div class="page-title"><h2>Effects</h2><p>Tap an effect to take manual control.</p></div>
+    <div class="notice warm" id="fxSyncNote">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>
+      <div>WLED is drawing its own effects right now. <button data-goto-mode="DDP">Use Phone/PC effects</button></div>
+    </div>
+    <div class="notice" id="fxAutoNote">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/></svg>
+      <div>Auto Show is picking effects. Choosing one switches to Manual.</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>Modifiers</h3></div>
+      <div class="row" style="min-height:52px">
+        <div class="lbl">Mirror<small>Reflect from the centre</small></div>
+        <button class="switch" role="switch" data-key="mirror" aria-label="Mirror"></button>
+      </div>
+      <div class="row" style="min-height:52px">
+        <div class="lbl">Flip<small>Run the other way</small></div>
+        <button class="switch" role="switch" data-key="flip" aria-label="Flip"></button>
+      </div>
+      <div class="divider" style="margin-top:4px"></div>
+      <div class="slider" style="padding-top:0">
+        <div class="slider-top"><span class="lbl">Speed</span><span class="val" data-out="speed"></span></div>
+        <input type="range" min="0" max="1" step="0.01" data-key="speed" data-fmt="speed" aria-label="Speed">
+      </div>
+    </div>
+    <div id="effectGroups" style="display:flex;flex-direction:column;gap:12px"></div>
+  </section>
+
+  <!-- =================== COLOURS =================== -->
+  <section class="panel" id="tab-colours" role="tabpanel" aria-label="Colours">
+    <div class="page-title"><h2>Colours</h2><p>Pick a palette and how it blends.</p></div>
+    <div class="notice warm" id="palSyncNote">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>
+      <div>WLED is choosing colours right now. <button data-goto-mode="DDP">Use Phone/PC effects</button></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>Blend</h3></div>
+      <div class="slider" style="padding-top:0">
+        <div class="slider-top"><span class="lbl">Soft blend</span><span class="val" data-out="blur"></span></div>
+        <input type="range" min="0" max="1" step="0.01" data-key="blur" data-fmt="pct" aria-label="Soft blend">
+      </div>
+      <div class="slider">
+        <div class="slider-top"><span class="lbl">Trails</span><span class="val" data-out="trails"></span></div>
+        <input type="range" min="0" max="1" step="0.01" data-key="trails" data-fmt="pct" aria-label="Trails">
+      </div>
+      <div class="slider">
+        <div class="slider-top"><span class="lbl">Colour shift</span><span class="val" data-out="paletteShift"></span></div>
+        <input type="range" min="0" max="1" step="0.01" data-key="paletteShift" data-fmt="pct" aria-label="Colour shift">
+      </div>
+      <div class="divider" style="margin-top:6px;margin-bottom:0"></div>
+      <div class="row">
+        <div class="lbl">Rich colours<small>Deeper, more saturated output</small></div>
+        <button class="switch" role="switch" data-key="richColors" aria-label="Rich colours"></button>
+      </div>
+    </div>
+    <div class="group-h" style="color:var(--text)">PALETTES <span class="count" id="palCount"></span></div>
+    <div class="grid2 pals" id="paletteGrid"></div>
+  </section>
+</main>
+
+<nav class="tabbar" role="tablist" aria-label="Sections">
+  <div class="tabbar-in">
+    <button class="tab on" role="tab" data-tab="live" aria-selected="true">
+      <span class="pill-bg"></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h2M7 7v10M11 4v16M15 8v8M19 10.5v3M21 12h0"/></svg>
+      <span>Live</span>
+    </button>
+    <button class="tab" role="tab" data-tab="effects" aria-selected="false">
+      <span class="pill-bg"></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3l1.9 4.9L19 9.8l-5.1 1.9L12 16.6l-1.9-4.9L5 9.8l5.1-1.9z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>
+      <span>Effects</span>
+    </button>
+    <button class="tab" role="tab" data-tab="colours" aria-selected="false">
+      <span class="pill-bg"></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.9 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7" r="1.2" fill="currentColor"/><circle cx="15.5" cy="7.5" r="1.2" fill="currentColor"/></svg>
+      <span>Colours</span>
+    </button>
+  </div>
+</nav>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+(function () {
+'use strict';
+
+/* =====================================================================
+ * Helpers
+ * ===================================================================== */
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const now = () => performance.now();
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const buzz = () => { try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) { /* ignore */ } };
+
+const hexCache = {};
+function hexToRgb(h) {
+  if (hexCache[h]) return hexCache[h];
+  let s = String(h || '').replace('#', '').trim();
+  if (s.length === 3) s = s.split('').map((c) => c + c).join('');
+  const n = parseInt(s.slice(0, 6), 16);
+  const rgb = isNaN(n) ? [255, 255, 255] : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  hexCache[h] = rgb;
+  return rgb;
+}
+/** Sample a list of hex colours at x in 0..1 (linear blend between stops). */
+function samplePalette(colors, x) {
+  if (!colors || !colors.length) return [255, 61, 127];
+  if (colors.length === 1) return hexToRgb(colors[0]);
+  x = clamp(x, 0, 1) * (colors.length - 1);
+  const i = Math.min(colors.length - 2, Math.floor(x));
+  const f = x - i;
+  const a = hexToRgb(colors[i]), b = hexToRgb(colors[i + 1]);
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+/** Sample cyclically (wraps last stop back to the first), used for scrolling. */
+function samplePaletteWrap(colors, x) {
+  if (!colors || colors.length < 2) return samplePalette(colors, 0);
+  x = ((x % 1) + 1) % 1;
+  const n = colors.length, p = x * n, i = Math.floor(p) % n, f = p - Math.floor(p);
+  const a = hexToRgb(colors[i]), b = hexToRgb(colors[(i + 1) % n]);
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+const gradientCss = (colors) => {
+  if (!colors || !colors.length) return 'var(--accent)';
+  if (colors.length === 1) return colors[0];
+  return 'linear-gradient(90deg,' + colors.join(',') + ')';
+};
+const speedMul = (s) => 0.25 + s * s * 2.25;
+const fmtSpeed = (s) => { const m = speedMul(s); return (m < 1 ? m.toFixed(2) : m.toFixed(1)) + '×'; };
+const FORMATS = {
+  pct: (v) => Math.round(v * 100) + '%',
+  ms: (v) => Math.round(v) + ' ms',
+  speed: fmtSpeed,
+};
+const ENERGY_COLOR = { CALM: '#5AB8FF', GROOVE: '#B57BFF', PEAK: '#FF5C7A' };
+const SECTION_COLOR = { 'Warming up': '#5AB8FF', 'Groove': '#B57BFF', 'Peak': '#FF5C7A', 'Breakdown': '#5AB8FF', 'Build-up': '#FF8A3D', 'Drop!': '#FF3D7F' };
+
+/* =====================================================================
+ * Demo backend (used when opened as a file or when /api/state is missing)
+ * ===================================================================== */
+const Demo = (function () {
+  const effects = [
+    ['SPECTRUM', 'Spectrum', 'Every frequency gets its own colour', 'GROOVE'],
+    ['WAVELENGTH', 'Wavelength', 'Flowing colours lit by the spectrum', 'CALM'],
+    ['ENERGY', 'Energy', 'Bass, mids and highs fill the strip', 'GROOVE'],
+    ['POWER', 'Power', 'Bass bar with sparks on the highs', 'PEAK'],
+    ['SCROLL', 'Scroll', 'The music flows along the strip', 'GROOVE'],
+    ['BANDS', 'Bands', 'Equaliser blocks', 'GROOVE'],
+    ['PITCH', 'Pitch glow', 'Colour follows the melody', 'CALM'],
+    ['SHOCKWAVE', 'Shockwave', 'Every kick sends out a wave', 'PEAK'],
+    ['RIPPLES', 'Ripples', 'Drops of light ripple outwards', 'PEAK'],
+    ['PULSE', 'Beat pulse', 'Whole strip jumps colour on the beat', 'PEAK'],
+    ['STROBE', 'Strobe', 'Hard flashes on every beat', 'PEAK'],
+    ['FLOW', 'Gradient flow', 'Moves faster as it gets louder', 'CALM'],
+    ['FIRE', 'Fire', 'Flames fed by the bass', 'GROOVE'],
+    ['SPARKLE', 'Sparkle', 'Glitter on the hi-hats', 'GROOVE'],
+    ['METEORS', 'Meteors', 'Comets fired on the beat', 'PEAK'],
+    ['RAIN', 'Rain', 'Drops of colour, heavier when loud', 'GROOVE'],
+    ['LAVA', 'Lava lamp', 'Slow glowing blobs', 'CALM'],
+    ['VU', 'VU meter', 'Classic level meter with peak hold', 'GROOVE'],
+    ['SCANNER', 'Scanner', 'A beam sweeping back and forth', 'GROOVE'],
+    ['MARCHING', 'Marching', 'Colour blocks marching to the beat', 'GROOVE'],
+    ['STARFIELD', 'Starfield', 'Twinkling stars', 'CALM'],
+    ['PLASMA', 'Plasma', 'Liquid colour waves', 'CALM'],
+  ].map((e) => ({ id: e[0], label: e[1], blurb: e[2], energy: e[3] }));
+  const pal = (name, ...c) => ({ name, colors: c });
+  const palettes = [
+    pal('Rainbow', '#FF0000', '#FF8000', '#FFF000', '#00FF40', '#00D0FF', '#2040FF', '#B000FF'),
+    pal('Sunset', '#FF0844', '#FF6A00', '#FFC300', '#FF3D7F'),
+    pal('Ocean', '#0018FF', '#00A8FF', '#00FFD5', '#0060FF'),
+    pal('Neon', '#FF00E6', '#00F0FF', '#7B00FF'),
+    pal('Fire', '#FF0000', '#FF5A00', '#FFB000', '#FF2800'),
+    pal('Aurora', '#00FF9C', '#00C3FF', '#8A2BFF', '#FF3DB4'),
+    pal('Cyberpunk', '#FF0080', '#7000FF', '#00E5FF'),
+    pal('Vaporwave', '#FF71CE', '#01CDFE', '#05FFA1', '#B967FF'),
+    pal('Forest', '#00FF6A', '#A8FF00', '#00C2A8'),
+    pal('Lava', '#FF1E00', '#C00040', '#FF6A00', '#8000C0'),
+    pal('Ice', '#E8F8FF', '#7FD8FF', '#2E8BFF', '#6A5CFF'),
+    pal('Party', '#FF0040', '#FFE600', '#00FF85', '#00A2FF', '#B300FF'),
+    pal('Candy', '#FF4FD8', '#FF9AE6', '#7AF5FF', '#FF6FB0'),
+    pal('Gold', '#FFB300', '#FF6F00', '#FFE08A'),
+    pal('Blood moon', '#FF0000', '#700010', '#FF3300'),
+    pal('Toxic', '#39FF14', '#CCFF00', '#00FF9F'),
+    pal('Deep sea', '#0010A0', '#00FFE0', '#0040FF', '#8000FF'),
+    pal('Warm white', '#FFE4B5', '#FFB347', '#FFF2DC'),
+  ];
+  const styles = [
+    { id: 'CONCERT', label: 'Concert', blurb: 'Big moments: build-ups, drops, strobes' },
+    { id: 'CLUB', label: 'Club', blurb: 'Fast cuts and hard strobes' },
+    { id: 'PARTY', label: 'Party', blurb: 'Colourful and bouncy, no strobe' },
+    { id: 'CHILL', label: 'Chill', blurb: 'Slow fades and calm colours' },
+  ];
+  const stylePalettes = {
+    CONCERT: palettes.map((p) => p.name).filter((n) => n !== 'Warm white'),
+    CLUB: ['Neon', 'Cyberpunk', 'Party', 'Fire', 'Ice', 'Toxic', 'Blood moon', 'Vaporwave', 'Deep sea'],
+    PARTY: ['Rainbow', 'Party', 'Candy', 'Sunset', 'Vaporwave', 'Aurora', 'Gold', 'Neon'],
+    CHILL: ['Ocean', 'Aurora', 'Deep sea', 'Lava', 'Warm white', 'Forest', 'Ice', 'Sunset', 'Vaporwave'],
+  };
+  const sections = ['Warming up', 'Groove', 'Build-up', 'Drop!', 'Peak', 'Breakdown', 'Groove'];
+
+  const st = {
+    running: true, scene: '', section: 'Groove', version: '2.4 demo',
+    config: {
+      outputMode: 'DDP', autoShow: true, showStyle: 'CONCERT', allowStrobe: true,
+      effect: 'SPECTRUM', palette: 'Sunset', mirror: true, flip: false, speed: 0.5, blur: 0.35, trails: 0.4,
+      brightness: 0.8, sensitivity: 0.6, paletteShift: 0.2, richColors: true, delayMs: 180,
+    },
+    devices: [
+      { name: 'Living room', host: '192.168.1.50', leds: 120, enabled: true, online: true },
+      { name: 'Desk strip', host: '192.168.1.51', leds: 60, enabled: true, online: true },
+      { name: 'Bedroom', host: '192.168.1.62', leds: 150, enabled: false, online: false },
+    ],
+    effects, palettes, styles,
+  };
+  let sectionIdx = 1, nextSceneAt = now() + 9000, lastBeatIdx = -1, flashUntil = 0;
+  const t0 = now();
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  const fxLabel = (id) => (effects.find((e) => e.id === id) || { label: id }).label;
+  const styleLabel = (id) => (styles.find((s) => s.id === id) || { label: id }).label;
+
+  function updateScene() {
+    const c = st.config;
+    if (c.outputMode === 'SOUND_SYNC') st.scene = 'WLED effects · Sound Sync';
+    else if (c.autoShow) st.scene = styleLabel(c.showStyle) + ' · ' + st.section + ' — ' + fxLabel(c.effect) + ' · ' + c.palette;
+    else st.scene = fxLabel(c.effect) + ' · ' + c.palette;
+  }
+  function newScene() {
+    const c = st.config;
+    sectionIdx = (sectionIdx + 1) % sections.length;
+    st.section = sections[sectionIdx];
+    const want = c.showStyle === 'CHILL' ? ['CALM'] : (st.section === 'Drop!' || st.section === 'Peak') ? ['PEAK', 'GROOVE'] : (st.section === 'Breakdown' || st.section === 'Warming up') ? ['CALM', 'GROOVE'] : ['GROOVE', 'PEAK'];
+    let pool = effects.filter((e) => want.indexOf(e.energy) >= 0 && e.id !== c.effect);
+    if (!c.allowStrobe) pool = pool.filter((e) => e.id !== 'STROBE');
+    c.effect = pick(pool).id;
+    c.palette = pick(stylePalettes[c.showStyle].filter((p) => p !== c.palette));
+    nextSceneAt = now() + (c.showStyle === 'CLUB' ? 6000 : c.showStyle === 'CHILL' ? 16000 : 9000);
+    updateScene();
+  }
+  const clone = () => JSON.parse(JSON.stringify(st));
+
+  function handle(path, body) {
+    body = body || {};
+    if (path === '/api/config') {
+      Object.keys(body).forEach((k) => { if (k in st.config) st.config[k] = body[k]; });
+      if ('showStyle' in body && st.config.autoShow) newScene();
+      updateScene();
+    } else if (path === '/api/action') {
+      const a = body.action;
+      if (a === 'start') st.running = true;
+      else if (a === 'stop') st.running = false;
+      else if (a === 'next') newScene();
+      else if (a === 'flash') flashUntil = now() + 260;
+      else if (a === 'shuffle') {
+        st.config.effect = pick(effects.filter((e) => e.id !== st.config.effect)).id;
+        st.config.palette = pick(palettes.filter((p) => p.name !== st.config.palette)).name;
+        updateScene();
+      }
+    } else if (path === '/api/device') {
+      st.devices.forEach((d) => { if (d.host === body.host) d.enabled = !!body.enabled; });
+    }
+    return clone();
+  }
+  function state() {
+    if (st.running && st.config.autoShow && now() > nextSceneAt) newScene();
+    return clone();
+  }
+
+  // Fake music: 124 BPM four-on-the-floor with hats, a bassline and a phrase-long swell.
+  const BPM = 124, NPIX = 60;
+  const bytes = new Uint8Array(NPIX * 3);
+  const sparkle = new Float32Array(NPIX);
+  function live() {
+    if (st.running && st.config.autoShow && now() > nextSceneAt) newScene();
+    const t = (now() - t0) / 1000;
+    const beatLen = 60 / BPM;
+    const beatIdx = Math.floor(t / beatLen);
+    const ph = (t / beatLen) % 1;
+    const beat = st.running && beatIdx !== lastBeatIdx;
+    lastBeatIdx = beatIdx;
+    const c = st.config;
+    const sens = 0.55 + c.sensitivity * 0.9;
+    const swell = 0.62 + 0.38 * Math.sin((t / (beatLen * 32)) * Math.PI * 2 - 1);
+    const kick = Math.exp(-ph * 6.5);
+    const hat = Math.exp(-((ph + 0.5) % 1) * 9);
+    const bands = [];
+    for (let i = 0; i < 16; i++) {
+      const x = i / 15;
+      const low = kick * Math.max(0, 1 - x * 2.2);
+      const mid = (0.35 + 0.25 * Math.sin(t * 2.1 + i * 0.9) + 0.15 * Math.sin(t * 5.3 + i * 2.1)) * Math.exp(-Math.pow((x - 0.45) / 0.35, 2));
+      const high = hat * 0.55 * Math.max(0, x - 0.55) * 2.2;
+      const noise = 0.06 * Math.random();
+      let v = (low * 1.0 + mid * 0.85 + high + noise) * swell * sens;
+      if (!st.running) v = 0;
+      bands.push(Math.round(clamp(v, 0, 1) * 254));
+    }
+    const vol = st.running ? Math.round(clamp((kick * 0.6 + 0.35) * swell * sens, 0, 1) * 255) : 0;
+    const p = (palettes.find((x) => x.name === c.palette) || palettes[0]).colors;
+    const sp = speedMul(c.speed);
+    const flash = now() < flashUntil;
+    const fx = c.effect;
+    for (let i = 0; i < NPIX; i++) {
+      let x = i / (NPIX - 1);
+      if (c.flip) x = 1 - x;
+      let xm = c.mirror ? Math.abs(x - 0.5) * 2 : x;
+      let col, lev;
+      if (c.outputMode === 'SOUND_SYNC') {
+        col = samplePaletteWrap(['#FF2A6D', '#05D9E8', '#D1F7FF', '#7700A6'], xm * 0.6 + t * 0.07 * sp);
+        lev = 0.25 + 0.75 * bands[Math.min(15, Math.floor(xm * 16))] / 254;
+      } else if (fx === 'PULSE' || fx === 'STROBE') {
+        col = samplePaletteWrap(p, beatIdx * 0.27 + xm * 0.15);
+        lev = fx === 'STROBE' ? (ph < 0.12 ? 1 : 0.03) : 0.15 + 0.85 * kick;
+      } else if (fx === 'SHOCKWAVE' || fx === 'RIPPLES' || fx === 'METEORS') {
+        const d = Math.abs(xm - ph * 1.2);
+        col = samplePaletteWrap(p, xm * 0.5 + beatIdx * 0.13 + c.paletteShift);
+        lev = Math.max(0.04, Math.exp(-d * d * 120) * (1 - ph * 0.5));
+      } else if (fx === 'SPARKLE' || fx === 'STARFIELD' || fx === 'RAIN') {
+        sparkle[i] *= 0.86;
+        if (Math.random() < (fx === 'STARFIELD' ? 0.02 : 0.03 + hat * 0.12)) sparkle[i] = 1;
+        col = samplePaletteWrap(p, x * 0.8 + t * 0.03 * sp);
+        lev = 0.06 + sparkle[i] * 0.94;
+      } else if (fx === 'VU' || fx === 'ENERGY' || fx === 'POWER') {
+        const level = vol / 255;
+        col = samplePalette(p, xm);
+        lev = (1 - xm) <= level ? 1 : 0.04;
+        if (c.mirror) lev = xm <= level ? 1 : 0.04;
+      } else if (fx === 'SCANNER') {
+        const pos = 0.5 + 0.5 * Math.sin(t * 2.4 * sp);
+        col = samplePaletteWrap(p, t * 0.05);
+        lev = Math.max(0.03, Math.exp(-Math.pow((x - pos) * 9, 2)));
+      } else if (fx === 'FIRE' || fx === 'LAVA' || fx === 'PLASMA' || fx === 'FLOW' || fx === 'WAVELENGTH') {
+        const w = 0.5 + 0.5 * Math.sin(x * 9 + t * 1.6 * sp) * Math.sin(x * 4.3 - t * 0.9 * sp);
+        col = samplePaletteWrap(p, w * 0.7 + t * 0.04 * sp + c.paletteShift);
+        lev = 0.25 + 0.75 * w * (0.55 + 0.45 * swell);
+      } else { // SPECTRUM, BANDS, SCROLL, PITCH, MARCHING
+        const bi = Math.min(15, Math.floor(xm * 16));
+        col = samplePaletteWrap(p, xm * 0.85 + t * 0.03 * sp + c.paletteShift);
+        lev = 0.05 + 0.95 * Math.pow(bands[bi] / 254, 1.3);
+      }
+      lev *= c.brightness;
+      if (!st.running) lev = 0;
+      let r = col[0] * lev, g = col[1] * lev, b = col[2] * lev;
+      if (flash) { r = g = b = 255 * c.brightness; }
+      bytes[i * 3] = clamp(r, 0, 255); bytes[i * 3 + 1] = clamp(g, 0, 255); bytes[i * 3 + 2] = clamp(b, 0, 255);
+    }
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return { bands, beat, volume: vol, rgb: btoa(bin), scene: st.scene };
+  }
+  updateScene();
+  return { handle, state, live };
+})();
+
+/* =====================================================================
+ * Transport
+ * ===================================================================== */
+let demo = /[?&]demo(=1|=true)?(&|$)/.test(location.search) || location.protocol === 'file:';
+let S = null;                 // last applied state (with local edits overlaid)
+let reqSeq = 0, appliedSeq = 0;
+const localEdits = {};        // key -> { value, until }
+let offline = false;
+let failStreak = 0;
+
+async function http(method, path, body, timeoutMs) {
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs || 4000) : 0;
+  try {
+    const res = await fetch(path, {
+      method,
+      cache: 'no-store',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctl ? ctl.signal : undefined,
+    });
+    if (!res.ok) { const err = new Error('HTTP ' + res.status); err.status = res.status; throw err; }
+    return await res.json();
+  } finally { if (timer) clearTimeout(timer); }
+}
+
+/** Every call that returns state goes through here so stale responses can be dropped. */
+async function stateCall(method, path, body) {
+  const seq = ++reqSeq;
+  let data;
+  if (demo) {
+    await new Promise((r) => setTimeout(r, 30));
+    data = path === '/api/state' ? Demo.state() : Demo.handle(path, body);
+  } else {
+    data = await http(method, path, body);
+  }
+  markOnline();
+  if (seq > appliedSeq) { appliedSeq = seq; applyState(data); }
+  return data;
+}
+
+function setOffline(v) {
+  if (v === offline) return;
+  offline = v;
+  $('#offline').classList.toggle('show', v);
+}
+function markOnline() { failStreak = 0; setOffline(false); }
+function markFailed() { failStreak++; if (failStreak >= 2 || !S) setOffline(true); }
+
+async function refreshState() {
+  try { await stateCall('GET', '/api/state'); }
+  catch (e) { if (!demo) markFailed(); }
+}
+
+async function postConfig(patch) {
+  markLocal(patch);
+  try { await stateCall('POST', '/api/config', patch); }
+  catch (e) { toast("Couldn't reach BeatBridge", true); markFailed(); }
+}
+async function postAction(action, msg) {
+  try { await stateCall('POST', '/api/action', { action }); if (msg) toast(msg); }
+  catch (e) { toast("Couldn't reach BeatBridge", true); markFailed(); }
+}
+async function postDevice(host, enabled) {
+  try { await stateCall('POST', '/api/device', { host, enabled }); }
+  catch (e) { toast("Couldn't reach BeatBridge", true); markFailed(); refreshState(); }
+}
+
+function markLocal(patch) {
+  const until = now() + 1500;
+  Object.keys(patch).forEach((k) => { localEdits[k] = { value: patch[k], until }; });
+}
+
+/* =====================================================================
+ * State → UI
+ * ===================================================================== */
+let effectsKey = '', palettesKey = '', stylesKey = '', devicesKey = '';
+let draggingKey = null;
+
+function applyState(data) {
+  if (!data || typeof data !== 'object') return;
+  data.config = data.config || {};
+  const t = now();
+  Object.keys(localEdits).forEach((k) => {
+    if (localEdits[k].until > t) data.config[k] = localEdits[k].value;
+    else delete localEdits[k];
+  });
+  S = data;
+  render();
+}
+
+/** Optimistic local update without waiting for the server. */
+function setLocal(patch) {
+  if (!S) return;
+  Object.assign(S.config, patch);
+  markLocal(patch);
+  render();
+}
+
+function paletteColors(name) {
+  const p = S && (S.palettes || []).find((x) => x.name === name);
+  return p ? p.colors : ['#FF3D7F', '#FF8A3D'];
+}
+function effectById(id) { return S && (S.effects || []).find((e) => e.id === id); }
+
+function render() {
+  if (!S) return;
+  const c = S.config;
+  document.body.classList.toggle('demo', demo);
+
+  // Run state
+  const running = !!S.running;
+  $('#startBtn').classList.toggle('running', running);
+  $('#startText').textContent = running ? 'Stop light show' : 'Start light show';
+  $('#runDot').className = 'dot ' + (running ? 'on' : 'off');
+  $('#runText').textContent = running ? 'Live' : 'Stopped';
+  $('#hero').classList.toggle('idle', !running);
+  const sec = S.section || '—';
+  const pill = $('#sectionPill');
+  pill.textContent = c.outputMode === 'SOUND_SYNC' ? 'Sound Sync' : (c.autoShow ? sec : 'Manual');
+  const sc = c.outputMode === 'SOUND_SYNC' ? '#5AB8FF' : c.autoShow ? (SECTION_COLOR[sec] || '#B57BFF') : '#8E95A5';
+  pill.style.color = sc;
+  pill.style.borderColor = sc + '55';
+  pill.style.background = sc + '14';
+  if (!liveScene) setScene(S.scene);
+
+  // Segmented controls, switches, sliders
+  $$('.seg[data-key]').forEach((seg) => {
+    const v = c[seg.dataset.key];
+    const btns = $$('button', seg);
+    let idx = 0;
+    btns.forEach((b, i) => { const on = parseVal(b.dataset.value) === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); if (on) idx = i; });
+    seg.style.setProperty('--i', idx);
+  });
+  $$('.switch[data-key]').forEach((sw) => sw.setAttribute('aria-checked', String(!!c[sw.dataset.key])));
+  $$('input[type=range][data-key]').forEach((inp) => {
+    const k = inp.dataset.key;
+    if (k !== draggingKey && typeof c[k] === 'number') inp.value = c[k];
+    paintSlider(inp);
+  });
+
+  // Show card
+  $('#autoBox').classList.toggle('hidden', !c.autoShow);
+  $('#manualBox').classList.toggle('hidden', !!c.autoShow);
+  const styles = S.styles || [];
+  const sk = styles.map((s) => s.id).join(',');
+  if (sk !== stylesKey) {
+    stylesKey = sk;
+    $('#styleChips').style.gridTemplateColumns = 'repeat(' + Math.min(4, Math.max(1, styles.length)) + ',1fr)';
+    $('#styleChips').innerHTML = styles.map((s) => '<button class="chip" data-style="' + esc(s.id) + '">' + esc(s.label) + '</button>').join('');
+  }
+  $$('#styleChips .chip').forEach((b) => b.classList.toggle('on', b.dataset.style === c.showStyle));
+  const style = styles.find((s) => s.id === c.showStyle);
+  $('#styleBlurb').textContent = style ? style.blurb : '';
+  $('#showSub').textContent = c.autoShow ? 'Runs the lights for you' : 'You pick the look';
+  const fx = effectById(c.effect);
+  $('#nowName').textContent = (fx ? fx.label : (c.effect || '—')) + ' · ' + (c.palette || '—');
+  $('#nowSwatch').style.background = gradientCss(paletteColors(c.palette));
+
+  // Mode hint + notices
+  const ddp = c.outputMode !== 'SOUND_SYNC';
+  $('#modeHint').textContent = ddp
+    ? 'This computer renders the effects and streams pixels to WLED. Works with any WLED.'
+    : 'WLED runs its own ♪/♫ sound-reactive effects. Needs an ESP32 with Audio Reactive set to Receive.';
+  $('#fxSyncNote').classList.toggle('show', !ddp);
+  $('#palSyncNote').classList.toggle('show', !ddp);
+  $('#fxAutoNote').classList.toggle('show', ddp && !!c.autoShow);
+
+  renderDevices();
+  renderEffects();
+  renderPalettes();
+  $('#foot').textContent = 'BeatBridge ' + (S.version ? 'v' + String(S.version).replace(/^v/, '') : '') + ' · Remote' + (demo ? ' · demo data' : '');
+}
+
+function parseVal(v) { return v === 'true' ? true : v === 'false' ? false : v; }
+
+function paintSlider(inp) {
+  const min = +inp.min, max = +inp.max, v = +inp.value;
+  inp.style.setProperty('--p', ((v - min) / (max - min) * 100) + '%');
+  const out = $('[data-out="' + inp.dataset.key + '"]');
+  if (out) out.textContent = (FORMATS[inp.dataset.fmt] || String)(v);
+}
+
+function renderDevices() {
+  const devs = S.devices || [];
+  const online = devs.filter((d) => d.online).length;
+  const active = devs.filter((d) => d.online && d.enabled).length;
+  $('#devChipText').textContent = devs.length ? online + ' online' : 'No lights';
+  $('#devDot').className = 'dot ' + (online ? 'on' : 'off');
+  $('#devSub').textContent = devs.length ? active + ' of ' + devs.length + ' lit' : '';
+  const key = JSON.stringify(devs);
+  if (key === devicesKey) return;
+  devicesKey = key;
+  if (!devs.length) {
+    $('#deviceList').innerHTML = '<p class="empty">No WLED devices found yet. Add one in the BeatBridge desktop app.</p>';
+    return;
+  }
+  $('#deviceList').innerHTML = devs.map((d) =>
+    '<div class="dev">' +
+      '<div class="dev-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.9V16h5v-.2c0-.8.4-1.5 1-1.9A6 6 0 0 0 12 3z"/></svg>' +
+      '<span class="dot ' + (d.online ? 'on' : 'off') + '"></span></div>' +
+      '<div class="dev-meta"><b>' + esc(d.name || d.host) + '</b><span>' + esc(d.host) + (d.leds ? ' · ' + esc(d.leds) + ' LEDs' : '') +
+        (d.online ? '' : ' · <span class="off-tag">offline</span>') + '</span></div>' +
+      '<button class="switch" role="switch" data-host="' + esc(d.host) + '" aria-checked="' + (!!d.enabled) + '" aria-label="' + esc(d.name || d.host) + '"></button>' +
+    '</div>').join('');
+}
+
+const GROUPS = [['CALM', 'CHILL', 'var(--chill)'], ['GROOVE', 'GROOVE', 'var(--groove)'], ['PEAK', 'HIGH ENERGY', 'var(--peak)']];
+function renderEffects() {
+  const list = S.effects || [];
+  const c = S.config;
+  const key = list.map((e) => e.id).join(',');
+  if (key !== effectsKey) {
+    effectsKey = key;
+    let html = '';
+    GROUPS.forEach((g) => {
+      const items = list.filter((e) => (e.energy || 'GROOVE') === g[0]);
+      if (!items.length) return;
+      html += '<div class="group-h" style="color:' + g[2] + '"><span class="gdot"></span>' + g[1] + ' <span class="count">' + items.length + '</span></div><div class="grid2">';
+      items.forEach((e) => {
+        html += '<button class="tile" data-effect="' + esc(e.id) + '"><span class="edot" style="background:' + (ENERGY_COLOR[e.energy] || '#B57BFF') + '"></span>' +
+          '<b>' + esc(e.label) + '</b><span>' + esc(e.blurb || '') + '</span><i class="bar"></i></button>';
+      });
+      html += '</div>';
+    });
+    $('#effectGroups').innerHTML = html;
+  }
+  const grad = gradientCss(paletteColors(c.palette));
+  $$('#effectGroups .tile').forEach((t) => {
+    t.classList.toggle('on', t.dataset.effect === c.effect);
+    const bar = t.lastElementChild;
+    if (bar.dataset.g !== grad) { bar.style.background = grad; bar.dataset.g = grad; }
+  });
+}
+
+function renderPalettes() {
+  const list = S.palettes || [];
+  const key = JSON.stringify(list);
+  if (key !== palettesKey) {
+    palettesKey = key;
+    $('#palCount').textContent = list.length;
+    $('#paletteGrid').innerHTML = list.map((p) =>
+      '<button class="pal" data-palette="' + esc(p.name) + '"><span class="sw" style="background:' + esc(gradientCss(p.colors)) + '"></span>' +
+      '<span class="nm"><span>' + esc(p.name) + '</span><span class="ck"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></span></button>').join('');
+  }
+  $$('#paletteGrid .pal').forEach((b) => b.classList.toggle('on', b.dataset.palette === S.config.palette));
+}
+
+let liveScene = '';
+function setScene(text) {
+  const el = $('#sceneText');
+  const t = text || '—';
+  if (el.textContent !== t) el.textContent = t;
+}
+
+/* =====================================================================
+ * Interaction
+ * ===================================================================== */
+const sliderTimers = {};
+$$('input[type=range][data-key]').forEach((inp) => {
+  const k = inp.dataset.key;
+  const value = () => (inp.step && +inp.step >= 1 ? Math.round(+inp.value) : +inp.value);
+  const flush = () => {
+    clearTimeout(sliderTimers[k]); sliderTimers[k] = 0;
+    const p = {}; p[k] = value();
+    postConfig(p);
+  };
+  inp.addEventListener('pointerdown', () => { draggingKey = k; });
+  inp.addEventListener('input', () => {
+    draggingKey = k;
+    paintSlider(inp);
+    if (S) { S.config[k] = value(); const p = {}; p[k] = value(); markLocal(p); }
+    clearTimeout(sliderTimers[k]);
+    sliderTimers[k] = setTimeout(flush, 120);
+  });
+  inp.addEventListener('change', () => { flush(); draggingKey = null; });
+  const end = () => { if (draggingKey === k) setTimeout(() => { if (draggingKey === k) draggingKey = null; }, 50); };
+  inp.addEventListener('pointerup', end);
+  inp.addEventListener('pointercancel', end);
+  inp.addEventListener('blur', end);
+});
+
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('button');
+  if (!t || !S) return;
+  const c = S.config;
+
+  if (t.matches('.switch[data-key]')) {
+    buzz();
+    const k = t.dataset.key, p = {}; p[k] = !c[k];
+    setLocal(p); postConfig(p);
+  } else if (t.matches('.switch[data-host]')) {
+    buzz();
+    const host = t.dataset.host;
+    const d = (S.devices || []).find((x) => x.host === host);
+    const en = !(d && d.enabled);
+    if (d) d.enabled = en;
+    t.setAttribute('aria-checked', String(en));
+    devicesKey = ''; renderDevices();
+    postDevice(host, en);
+    toast((d ? d.name || host : host) + (en ? ' on' : ' off'));
+  } else if (t.parentElement && t.parentElement.matches('.seg[data-key]')) {
+    const k = t.parentElement.dataset.key, v = parseVal(t.dataset.value);
+    if (c[k] === v) return;
+    buzz();
+    const p = {}; p[k] = v;
+    setLocal(p); postConfig(p);
+    if (k === 'autoShow') toast(v ? 'Auto Show on' : 'Manual control');
+    if (k === 'outputMode') toast(v === 'DDP' ? 'Phone/PC effects (DDP)' : 'WLED effects (Sound Sync)');
+  } else if (t.matches('.chip[data-style]')) {
+    if (c.showStyle === t.dataset.style) return;
+    buzz();
+    const p = { showStyle: t.dataset.style };
+    setLocal(p); postConfig(p);
+  } else if (t.matches('.tile[data-effect]')) {
+    buzz();
+    const p = { effect: t.dataset.effect, autoShow: false };
+    setLocal(p); postConfig(p);
+    const e = effectById(p.effect);
+    toast((e ? e.label : p.effect) + (c.outputMode === 'SOUND_SYNC' ? ' (switch to Phone/PC effects to see it)' : ''));
+  } else if (t.matches('.pal[data-palette]')) {
+    buzz();
+    const p = { palette: t.dataset.palette, autoShow: false };
+    setLocal(p); postConfig(p);
+    toast(p.palette);
+  } else if (t.matches('[data-goto-mode]')) {
+    const p = { outputMode: t.dataset.gotoMode };
+    setLocal(p); postConfig(p);
+    toast('Phone/PC effects (DDP)');
+  } else if (t.id === 'startBtn') {
+    buzz();
+    const run = !S.running;
+    S.running = run; render();
+    postAction(run ? 'start' : 'stop', run ? 'Light show started' : 'Light show stopped');
+  } else if (t.id === 'nextBtn') {
+    buzz(); postAction('next', 'Next scene');
+  } else if (t.id === 'flashBtn') {
+    buzz(); flashAt = now(); postAction('flash', 'Flash!');
+  } else if (t.id === 'shuffleBtn') {
+    buzz(); postAction('shuffle').then(() => { if (S) { const e = effectById(S.config.effect); toast('Shuffled: ' + (e ? e.label : S.config.effect) + ' · ' + S.config.palette); } });
+  } else if (t.id === 'nowBtn') {
+    showTab('effects');
+  } else if (t.id === 'devChip') {
+    showTab('live');
+    setTimeout(() => $('#devicesCard').scrollIntoView({ behavior: 'smooth', block: 'center' }), 30);
+  } else if (t.matches('.tab[data-tab]')) {
+    showTab(t.dataset.tab);
+  }
+});
+
+let currentTab = 'live';
+function showTab(name, noScroll) {
+  if (['live', 'effects', 'colours'].indexOf(name) < 0) name = 'live';
+  const changed = name !== currentTab;
+  currentTab = name;
+  $$('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
+  $$('.tab').forEach((b) => { const on = b.dataset.tab === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+  if (changed && !noScroll) window.scrollTo(0, 0);
+  if (name === 'live') sizeCanvases();
+}
+
+window.addEventListener('scroll', () => $('#appbar').classList.toggle('scrolled', window.scrollY > 4), { passive: true });
+
+/* Toasts */
+function toast(msg, isErr) {
+  const box = $('#toasts');
+  while (box.children.length > 2) box.firstChild.remove();
+  const el = document.createElement('div');
+  el.className = 'toast' + (isErr ? ' err' : '');
+  el.innerHTML = '<span class="tdot"></span><span></span>';
+  el.lastChild.textContent = msg;
+  box.appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, 2000);
+}
+
+/* =====================================================================
+ * Live visuals
+ * ===================================================================== */
+const NLED = 48;
+const ledCv = $('#leds'), specCv = $('#spectrum');
+const ledCtx = ledCv.getContext('2d'), specCtx = specCv.getContext('2d');
+const ledTarget = new Float32Array(NLED * 3), ledShown = new Float32Array(NLED * 3);
+const bandTarget = new Float32Array(16), bandShown = new Float32Array(16), bandPeak = new Float32Array(16), peakHold = new Float32Array(16);
+let beatAt = -1e9, flashAt = -1e9, lastBeat = false;
+let dpr = 1;
+
+function sizeCanvases() {
+  dpr = Math.min(3, window.devicePixelRatio || 1);
+  [ledCv, specCv].forEach((cv) => {
+    const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+    if (w && h && (cv.width !== w || cv.height !== h)) { cv.width = w; cv.height = h; }
+  });
+}
+window.addEventListener('resize', sizeCanvases);
+
+function decodeRgb(b64) {
+  if (!b64) return null;
+  try {
+    const s = atob(b64);
+    const n = Math.floor(s.length / 3);
+    if (!n) return null;
+    const out = new Uint8Array(n * 3);
+    for (let i = 0; i < n * 3; i++) out[i] = s.charCodeAt(i);
+    return out;
+  } catch (e) { return null; }
+}
+
+function applyLive(L) {
+  if (!L) return;
+  const bands = Array.isArray(L.bands) ? L.bands : [];
+  for (let i = 0; i < 16; i++) bandTarget[i] = clamp((+bands[i] || 0) / 254, 0, 1);
+  if (L.beat && !lastBeat) beatAt = now();
+  lastBeat = !!L.beat;
+  const px = decodeRgb(L.rgb);
+  if (px) {
+    const n = px.length / 3;
+    for (let j = 0; j < NLED; j++) {
+      // Average the source pixels that fall into this preview dot (or nearest if the strip is short).
+      let a = Math.floor(j * n / NLED), b = Math.max(a + 1, Math.floor((j + 1) * n / NLED));
+      b = Math.min(n, b);
+      let r = 0, g = 0, bl = 0, k = 0;
+      for (let i = a; i < b; i++) { r += px[i * 3]; g += px[i * 3 + 1]; bl += px[i * 3 + 2]; k++; }
+      if (!k) { const i = Math.min(n - 1, a); r = px[i * 3]; g = px[i * 3 + 1]; bl = px[i * 3 + 2]; k = 1; }
+      // sqrt boost so dim colours are still visible on a phone screen
+      ledTarget[j * 3] = 255 * Math.sqrt(r / k / 255);
+      ledTarget[j * 3 + 1] = 255 * Math.sqrt(g / k / 255);
+      ledTarget[j * 3 + 2] = 255 * Math.sqrt(bl / k / 255);
+    }
+  } else if (S && !S.running) {
+    ledTarget.fill(0);
+  }
+  if (L.scene) { liveScene = L.scene; setScene(L.scene); }
+}
+
+let lastFrame = 0;
+function draw(t) {
+  const dt = Math.min(0.1, (t - (lastFrame || t)) / 1000);
+  lastFrame = t;
+  if (!ledCv.width) sizeCanvases();
+  // smoothing
+  const kLed = 1 - Math.pow(0.0005, dt);       // ~fast follow
+  for (let i = 0; i < ledShown.length; i++) ledShown[i] += (ledTarget[i] - ledShown[i]) * kLed;
+  const decay = Math.pow(0.012, dt);
+  for (let i = 0; i < 16; i++) {
+    const tv = bandTarget[i];
+    bandShown[i] = tv > bandShown[i] ? bandShown[i] + (tv - bandShown[i]) * Math.min(1, dt * 30) : Math.max(tv, bandShown[i] * decay + tv * (1 - decay));
+    if (bandShown[i] >= bandPeak[i]) { bandPeak[i] = bandShown[i]; peakHold[i] = 0.35; }
+    else if ((peakHold[i] -= dt) <= 0) bandPeak[i] = Math.max(bandShown[i], bandPeak[i] - dt * 0.9);
+  }
+  const manualFlash = clamp(1 - (t - flashAt) / 260, 0, 1);
+  drawLeds(manualFlash);
+  drawSpectrum(t, manualFlash);
+}
+
+function drawLeds(manualFlash) {
+  const ctx = ledCtx, W = ledCv.width, H = ledCv.height;
+  if (!W || !H) return;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#07080C';
+  ctx.fillRect(0, 0, W, H);
+  const pad = 10 * dpr, step = (W - pad * 2) / (NLED - 1), cy = H / 2;
+  const core = Math.max(1.6 * dpr, Math.min(step * 0.34, 3.6 * dpr));
+  const halo = step * 2.4;
+  // strip body
+  ctx.fillStyle = '#12151D';
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(pad * 0.4, cy - 4 * dpr, W - pad * 0.8, 8 * dpr, 4 * dpr); else ctx.rect(pad * 0.4, cy - 4 * dpr, W - pad * 0.8, 8 * dpr);
+  ctx.fill();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let j = 0; j < NLED; j++) {
+    let r = ledShown[j * 3], g = ledShown[j * 3 + 1], b = ledShown[j * 3 + 2];
+    if (manualFlash > 0) { r += (255 - r) * manualFlash; g += (255 - g) * manualFlash; b += (255 - b) * manualFlash; }
+    const x = pad + j * step;
+    const lum = Math.max(r, g, b) / 255;
+    if (lum > 0.02) {
+      const grd = ctx.createRadialGradient(x, cy, 0, x, cy, halo);
+      grd.addColorStop(0, 'rgba(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ',' + (0.55 * lum).toFixed(3) + ')');
+      grd.addColorStop(0.35, 'rgba(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ',' + (0.18 * lum).toFixed(3) + ')');
+      grd.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grd;
+      ctx.fillRect(x - halo, cy - halo, halo * 2, halo * 2);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    // dot core: dark LED when off, colour plus a hot white centre when lit
+    ctx.fillStyle = lum > 0.02 ? 'rgb(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ')' : '#1E2230';
+    ctx.beginPath(); ctx.arc(x, cy, core, 0, Math.PI * 2); ctx.fill();
+    if (lum > 0.25) {
+      ctx.fillStyle = 'rgba(255,255,255,' + (0.55 * (lum - 0.25)).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(x, cy, core * 0.5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'lighter';
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function drawSpectrum(t, manualFlash) {
+  const ctx = specCtx, W = specCv.width, H = specCv.height;
+  if (!W || !H) return;
+  ctx.clearRect(0, 0, W, H);
+  const colors = S ? paletteColors(S.config.palette) : ['#FF3D7F', '#FF8A3D'];
+  const gap = 5 * dpr, n = 16, bw = (W - gap * (n - 1)) / n;
+  const base = H - 2 * dpr, maxH = H - 12 * dpr, rad = Math.min(bw / 2, 6 * dpr);
+  for (let i = 0; i < n; i++) {
+    const x = i * (bw + gap);
+    // track
+    ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    rrect(ctx, x, base - maxH, bw, maxH, rad); ctx.fill();
+    const v = bandShown[i];
+    const h = Math.max(3 * dpr, v * maxH);
+    const c = samplePalette(colors, i / (n - 1));
+    const top = 'rgb(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ')';
+    const g = ctx.createLinearGradient(0, base - h, 0, base);
+    g.addColorStop(0, top);
+    g.addColorStop(1, 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ',0.35)');
+    ctx.fillStyle = g;
+    ctx.shadowColor = top; ctx.shadowBlur = 14 * dpr * v;
+    rrect(ctx, x, base - h, bw, h, rad); ctx.fill();
+    ctx.shadowBlur = 0;
+    // peak cap
+    const ph = bandPeak[i] * maxH;
+    if (ph > 6 * dpr) {
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      rrect(ctx, x, base - ph - 5 * dpr, bw, 2.5 * dpr, 1.25 * dpr); ctx.fill();
+    }
+  }
+  const beatFlash = clamp(1 - (t - beatAt) / 180, 0, 1);
+  const f = Math.max(beatFlash * 0.22, manualFlash * 0.5);
+  if (f > 0.005) {
+    const g = ctx.createRadialGradient(W / 2, H, 0, W / 2, H, W * 0.75);
+    g.addColorStop(0, 'rgba(255,255,255,' + f.toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(255,255,255,' + (f * 0.35).toFixed(3) + ')');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+function rrect(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/* =====================================================================
+ * Loops: rAF-throttled /api/live polling + 2 s state refresh
+ * ===================================================================== */
+const LIVE_MS = 70, BACKOFF_MS = 1000;
+let liveInterval = LIVE_MS, lastLiveAt = -1e9, liveInFlight = false, rafId = 0;
+
+async function pollLive() {
+  liveInFlight = true;
+  lastLiveAt = now();
+  try {
+    const L = demo ? Demo.live() : await http('GET', '/api/live', null, 2500);
+    applyLive(L);
+    liveInterval = LIVE_MS;
+    markOnline();
+  } catch (e) {
+    liveInterval = BACKOFF_MS;
+    markFailed();
+  } finally {
+    liveInFlight = false;
+  }
+}
+
+function frame(t) {
+  rafId = 0;
+  if (document.hidden) return;              // stop entirely while hidden
+  rafId = requestAnimationFrame(frame);
+  if (!liveInFlight && now() - lastLiveAt >= liveInterval) pollLive();
+  if (currentTab === 'live') draw(t);
+}
+function startLoop() { if (!rafId && !document.hidden) rafId = requestAnimationFrame(frame); }
+function stopLoop() { if (rafId) cancelAnimationFrame(rafId); rafId = 0; }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopLoop();
+  else { lastFrame = 0; refreshState(); startLoop(); }
+});
+
+setInterval(() => { if (!document.hidden) refreshState(); }, 2000);
+
+/* =====================================================================
+ * Boot
+ * ===================================================================== */
+async function boot() {
+  showTab((location.hash || '#live').slice(1), true);
+  sizeCanvases();
+  if (!demo) {
+    try {
+      const seq = ++reqSeq;
+      const data = await http('GET', '/api/state');
+      appliedSeq = seq;
+      applyState(data);
+    } catch (e) {
+      // No API behind this page (404, or not JSON): preview with demo data.
+      if (e.status === 404 || e instanceof SyntaxError || e.name === 'SyntaxError') demo = true;
+      else { setOffline(true); }
+    }
+  }
+  if (demo) {
+    appliedSeq = ++reqSeq;
+    applyState(Demo.state());
+    toast('Demo mode: no BeatBridge server found');
+  }
+  startLoop();
+}
+boot();
+})();
+</script>
+</body>
+</html>

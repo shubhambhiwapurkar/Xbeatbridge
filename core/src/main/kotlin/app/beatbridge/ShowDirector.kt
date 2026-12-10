@@ -91,6 +91,16 @@ class ShowDirector(seed: Long = System.nanoTime()) {
 
     val label: String get() = "${style.label} · ${section.label}"
 
+    /** Jump to a new scene right now (the "Next scene" button), matching the current energy. */
+    fun forceNext(): SceneChange {
+        val energy = when (section) {
+            Section.PEAK, Section.DROP -> Energy.PEAK
+            Section.BREAKDOWN -> Energy.CALM
+            else -> if (rnd.nextFloat() < 0.25f) Energy.PEAK else Energy.GROOVE
+        }
+        return pick(energy, beatFade(1f), 0f, "Next scene", section == Section.DROP)
+    }
+
     /** Start over (e.g. when Auto Show is switched back on). */
     fun reset() {
         started = false

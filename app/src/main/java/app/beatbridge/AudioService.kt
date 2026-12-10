@@ -16,6 +16,7 @@ import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.Visualizer
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
@@ -23,19 +24,18 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
-import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.InetAddress
 import java.util.ArrayDeque
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 
 /**
- * Foreground service: captures audio (other apps' playback, or the microphone), analyses it,
- * holds each frame back by the Bluetooth delay, then sends it to WLED.
+ * Foreground service: gets audio (other apps' playback, the microphone, or the experimental
+ * no-prompt Visualizer), analyses it, holds each frame back by the Bluetooth delay, then hands
+ * it to the shared [ShowRunner], which renders and sends to every WLED.
  */
 class AudioService : Service() {
 
@@ -59,6 +59,12 @@ class AudioService : Service() {
             private set
         @Volatile var lastStatus = "Stopped"
             private set
+        /** The running show, for the Next scene / Flash buttons and the AI DJ. */
+        @Volatile var runner: ShowRunner? = null
+            private set
+        /** Latest delayed frame, for the AI DJ (energy, tempo). */
+        @Volatile var lastFrame: AudioFrame? = null
+            private set
 
         // Capture times of recent detected beats (System.nanoTime), for tap calibration.
         private val beatTimes = LongArray(48)
@@ -70,11 +76,18 @@ class AudioService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var projection: MediaProjection? = null
     private var record: AudioRecord? = null
+    private var visualizer: Visualizer? = null
+    private var visThread: HandlerThread? = null
     private var captureThread: Thread? = null
     private var senderThread: Thread? = null
     private val queue = ArrayDeque<AudioFrame>()
     @Volatile private var stopRequested = false
     private var wifiLock: WifiManager.WifiLock? = null
+    private var source = AudioSource.PHONE_AUDIO
+
+    // silence watchdog
+    private var silentSince = 0L
+    private var warned = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -85,10 +98,10 @@ class AudioService : Service() {
         }
         if (running) return START_NOT_STICKY
 
-        val usePhoneAudio = Settings.source == AudioSource.PHONE_AUDIO
+        source = Settings.source
         try {
             when {
-                usePhoneAudio -> startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                source == AudioSource.PHONE_AUDIO -> startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
                 // The microphone service type only exists from Android 11.
                 Build.VERSION.SDK_INT >= 30 -> startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                 else -> startForeground(NOTIF_ID, buildNotification())
@@ -103,46 +116,49 @@ class AudioService : Service() {
             shutdown("Audio permission is needed to hear the music")
             return START_NOT_STICKY
         }
+
+        stopRequested = false
+        silentSince = System.nanoTime(); warned = false
         try {
-            record = if (usePhoneAudio) {
-                val code = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
-                @Suppress("DEPRECATION")
-                val data: Intent? = intent?.getParcelableExtra(EXTRA_RESULT_DATA)
-                if (data == null) throw IllegalStateException("Screen-capture permission missing")
-                val mpm = getSystemService(MediaProjectionManager::class.java)
-                val mp = mpm.getMediaProjection(code, data)
-                    ?: throw IllegalStateException("Android refused the audio capture")
-                mp.registerCallback(object : MediaProjection.Callback() {
-                    override fun onStop() { main.post { shutdown("Audio capture ended") } }
-                }, main)
-                projection = mp
-                buildPlaybackRecord(mp)
-            } else {
-                buildMicRecord()
+            when (source) {
+                AudioSource.PHONE_AUDIO -> {
+                    val code = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+                    @Suppress("DEPRECATION")
+                    val data: Intent = intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+                        ?: throw IllegalStateException("Audio capture permission missing")
+                    val mpm = getSystemService(MediaProjectionManager::class.java)
+                    val mp = mpm.getMediaProjection(code, data) ?: throw IllegalStateException("Android refused the audio capture")
+                    mp.registerCallback(object : MediaProjection.Callback() {
+                        override fun onStop() { main.post { shutdown("Audio capture ended") } }
+                    }, main)
+                    projection = mp
+                    startRecord(buildPlaybackRecord(mp))
+                }
+                AudioSource.MICROPHONE -> startRecord(buildMicRecord())
+                AudioSource.NO_PROMPT -> startVisualizer()
             }
         } catch (e: SecurityException) {
             shutdown("Permission denied: ${e.message}")
             return START_NOT_STICKY
         } catch (e: Exception) {
-            shutdown("Could not open audio: ${e.message}")
+            shutdown(if (source == AudioSource.NO_PROMPT) "No-prompt mode isn't supported on this phone (${e.message}). Use Phone audio." else "Could not open audio: ${e.message}")
             return START_NOT_STICKY
         }
 
-        val rec = record!!
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            shutdown("Audio capture could not be initialised")
-            return START_NOT_STICKY
-        }
-
-        acquireWifiLock()
-        stopRequested = false
+        if (!Settings.batterySaver) acquireWifiLock()
         running = true
-        rec.startRecording()
-        captureThread = Thread({ captureLoop(rec) }, "bb-capture").also { it.start() }
         senderThread = Thread({ senderLoop() }, "bb-sender").also { it.start() }
-        status(if (usePhoneAudio) "Listening to phone audio" else "Listening to microphone", true)
+        status(runningText(), true)
         return START_NOT_STICKY
     }
+
+    private fun runningText() = when (source) {
+        AudioSource.PHONE_AUDIO -> "Listening to phone audio"
+        AudioSource.MICROPHONE -> "Listening to microphone"
+        AudioSource.NO_PROMPT -> "Listening (no-prompt mode, experimental)"
+    } + if (Settings.batterySaver) " · battery saver" else ""
+
+    // ---- AudioRecord sources -------------------------------------------------------------
 
     @SuppressLint("MissingPermission")   // checked in onStartCommand
     private fun buildPlaybackRecord(mp: MediaProjection): AudioRecord {
@@ -173,15 +189,20 @@ class AudioService : Service() {
         )
     }
 
-    // ---- capture + analysis ------------------------------------------------------------------
+    private fun startRecord(rec: AudioRecord) {
+        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); throw IllegalStateException("audio capture could not be initialised") }
+        record = rec
+        rec.startRecording()
+        captureThread = Thread({ captureLoop(rec) }, "bb-capture").also { it.start() }
+    }
 
     private fun captureLoop(rec: AudioRecord) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-        val analyzer = AudioAnalyzer(rec.sampleRate)
+        // Battery saver: ~30 analyses per second instead of ~47.
+        val hop = if (Settings.batterySaver) 1600 else 1024
+        val analyzer = AudioAnalyzer(rec.sampleRate, fftSize = 2048, hopSize = hop)
         val shorts = ShortArray(512)
         val floats = FloatArray(512)
-        var silentSince = System.nanoTime()
-        var warned = false
         while (!stopRequested) {
             analyzer.sensitivity = Settings.sensitivity
             val n = rec.read(shorts, 0, shorts.size)
@@ -191,32 +212,75 @@ class AudioService : Service() {
             }
             val now = System.nanoTime()
             for (i in 0 until n) floats[i] = shorts[i] / 32768f
-            analyzer.process(floats, 0, n, now) { frame ->
-                if (frame.beat) recordBeat(frame.timeNanos)
-                synchronized(queue) {
-                    queue.addLast(frame)
-                    while (queue.size > 400) queue.removeFirst()   // ~8 s; never grow unbounded
-                }
-                LockSupport.unpark(senderThread)
-                if (frame.volumeRaw > 0f) {
-                    silentSince = frame.timeNanos
-                    if (warned) { warned = false; status(runningText(), true) }
-                } else if (!warned && frame.timeNanos - silentSince > 6_000_000_000L) {
-                    warned = true
-                    status(
-                        if (Settings.source == AudioSource.PHONE_AUDIO)
-                            "No sound captured. Is music playing? Some apps block capture; try another player or Microphone mode."
-                        else "No sound from the microphone", true,
-                    )
-                }
-            }
+            analyzer.process(floats, 0, n, now, ::onAnalysed)
         }
     }
 
-    private fun runningText() =
-        if (Settings.source == AudioSource.PHONE_AUDIO) "Listening to phone audio" else "Listening to microphone"
+    // ---- experimental no-prompt source ------------------------------------------------------
 
-    // ---- delayed sending --------------------------------------------------------------------
+    /**
+     * Android's Visualizer on audio session 0 (the global output mix). Deprecated, but on many
+     * phones it still delivers the mixed output without the capture prompt. Snapshots arrive
+     * ~20 times a second as 8-bit PCM; we feed each one to the analyser as one hop.
+     */
+    private fun startVisualizer() {
+        val ht = HandlerThread("bb-visualizer", Process.THREAD_PRIORITY_URGENT_AUDIO).also { it.start() }
+        visThread = ht
+        val ready = java.util.concurrent.CountDownLatch(1)
+        var error: Throwable? = null
+        Handler(ht.looper).post {
+            try {
+                val v = Visualizer(0)
+                val size = Visualizer.getCaptureSizeRange()[1].coerceAtMost(1024)
+                v.captureSize = size
+                v.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
+                val rate = v.samplingRate / 1000            // mHz → Hz
+                val analyzer = AudioAnalyzer(if (rate > 0) rate else 48000, fftSize = size, hopSize = size)
+                val floats = FloatArray(size)
+                v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(vis: Visualizer, wave: ByteArray, samplingRate: Int) {
+                        if (stopRequested) return
+                        analyzer.sensitivity = Settings.sensitivity
+                        val n = minOf(wave.size, floats.size)
+                        for (i in 0 until n) floats[i] = ((wave[i].toInt() and 0xFF) - 128) / 128f
+                        analyzer.process(floats, 0, n, System.nanoTime(), ::onAnalysed)
+                    }
+                    override fun onFftDataCapture(vis: Visualizer, fft: ByteArray, samplingRate: Int) {}
+                }, Visualizer.getMaxCaptureRate(), true, false)
+                v.enabled = true
+                visualizer = v
+            } catch (t: Throwable) {
+                error = t
+            }
+            ready.countDown()
+        }
+        ready.await()
+        error?.let { ht.quitSafely(); visThread = null; throw (it as? Exception ?: RuntimeException(it)) }
+    }
+
+    // ---- analysed frames → delay queue ------------------------------------------------------
+
+    private fun onAnalysed(frame: AudioFrame) {
+        if (frame.beat) recordBeat(frame.timeNanos)
+        synchronized(queue) {
+            queue.addLast(frame)
+            while (queue.size > 400) queue.removeFirst()   // ~8 s; never grow unbounded
+        }
+        senderThread?.let { LockSupport.unpark(it) }
+        if (frame.volumeRaw > 0f) {
+            silentSince = frame.timeNanos
+            if (warned) { warned = false; status(runningText(), true) }
+        } else if (!warned && frame.timeNanos - silentSince > 6_000_000_000L) {
+            warned = true
+            status(
+                when (source) {
+                    AudioSource.PHONE_AUDIO -> "No sound captured. Is music playing? Some apps block capture; try another player or Microphone."
+                    AudioSource.NO_PROMPT -> "No sound in no-prompt mode. This phone may not support it; switch to Phone audio in Setup."
+                    AudioSource.MICROPHONE -> "No sound from the microphone"
+                }, true,
+            )
+        }
+    }
 
     private fun senderLoop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
@@ -225,138 +289,46 @@ class AudioService : Service() {
         }
         bindToWifi(socket)
         socket.broadcast = true
-        val syncBuf = ByteArray(WledProtocol.SYNC_PACKET_SIZE)
-        val engine = LightEngine(Settings.ledCount)
-        val director = ShowDirector()
-        var wasAuto = !Settings.autoShow
-        var scene = ""
-        var lastWledSwitch = 0L
-        val wledEffects = AtomicReference<List<String>?>(null)
-        val wledPalettes = AtomicReference<List<String>?>(null)
-        var wledScene = ""
-        var wledListsFor = ""
-        var resolvedIp = ""
-        var target: InetAddress? = null
-        val multicastAddr = InetAddress.getByName(WledProtocol.SYNC_MULTICAST)
-        var lastFrameTime = 0L
-        var seq = 1
-        var lastUiPush = 0L
         var errorShown = false
+        val show = ShowRunner(Settings, socket) { err ->
+            if (err != null && !errorShown) { errorShown = true; status("$err. On Wi-Fi?", true) }
+            if (err == null && errorShown) { errorShown = false; status(runningText(), true) }
+        }
+        runner = show
+        var lastFrameTime = 0L
+        var lastUiPush = 0L
 
         while (!stopRequested) {
+            val delayNanos = Settings.delayMs * 1_000_000L
             val frame: AudioFrame? = synchronized(queue) {
                 val head = queue.peekFirst()
-                if (head != null && System.nanoTime() >= head.timeNanos + Settings.delayMs * 1_000_000L) queue.removeFirst() else null
+                if (head != null && System.nanoTime() >= head.timeNanos + delayNanos) queue.removeFirst() else null
             }
             if (frame == null) {
                 val head = synchronized(queue) { queue.peekFirst() }
                 val wait = if (head == null) 20_000_000L
-                           else (head.timeNanos + Settings.delayMs * 1_000_000L - System.nanoTime()).coerceIn(0L, 20_000_000L)
+                           else (head.timeNanos + delayNanos - System.nanoTime()).coerceIn(0L, 20_000_000L)
                 LockSupport.parkNanos(wait)
                 continue
             }
-
-            // (Re)resolve the WLED address when it changes.
-            val ip = Settings.wledIp.trim()
-            if (ip != resolvedIp) {
-                resolvedIp = ip
-                target = if (ip.isEmpty()) null else runCatching { InetAddress.getByName(ip) }.getOrNull()
-                if (ip.isNotEmpty() && target == null) status("Can't find WLED at \"$ip\"", true)
-            }
-
-            val dt = if (lastFrameTime == 0L) 0.02f
-                     else ((frame.timeNanos - lastFrameTime) / 1e9f).coerceIn(0.001f, 0.1f)
-
-            // ---- decide what to show ----------------------------------------------------
-            val auto = Settings.autoShow
-            if (auto != wasAuto) { wasAuto = auto; if (auto) director.reset() }
-            var rgbOut: ByteArray? = null
-            if (Settings.outputMode == OutputMode.SOUND_SYNC && ip.isNotEmpty() && ip != wledListsFor) {
-                wledListsFor = ip
-                WledClient.effects(ip) { r -> wledEffects.set(r.getOrNull()) }
-                WledClient.palettes(ip) { r -> wledPalettes.set(r.getOrNull()) }
-            }
-            if (auto) {
-                director.style = Settings.showStyle
-                director.allowStrobe = Settings.allowStrobe
-                val change = director.update(frame, dt)
-                if (Settings.outputMode == OutputMode.DDP) {
-                    if (change != null) {
-                        engine.setScene(change.effect, change.palette, change.fadeSeconds)
-                        if (change.flash > 0f) engine.flash(change.flash)
-                    }
-                    scene = "${director.label} — ${engine.effect.label} · ${engine.palette.name}"
-                } else {
-                    val now = System.nanoTime()
-                    if (change != null && ip.isNotEmpty() && (now - lastWledSwitch > 3_000_000_000L || change.flash > 0f)) {
-                        val fxNames = wledEffects.get()
-                        if (fxNames != null) {
-                            val wanted = WledClient.soundEffects[change.energy].orEmpty()
-                            val ids = wanted.map { fxNames.indexOf(it) }.filter { it >= 0 }
-                            if (ids.isNotEmpty()) {
-                                val fx = ids[(Math.random() * ids.size).toInt()]
-                                val pals = wledPalettes.get()?.let { WledClient.showPaletteIds(it) }.orEmpty()
-                                val pal = if (pals.isNotEmpty()) pals[(Math.random() * pals.size).toInt()] else null
-                                WledClient.setEffect(ip, fx, pal, change.fadeSeconds)
-                                lastWledSwitch = now
-                                wledScene = "WLED: ${fxNames[fx]}"
-                            }
-                        }
-                    }
-                    scene = if (wledScene.isEmpty()) director.label else "${director.label} — $wledScene"
-                }
-                engine.strobe = director.strobe
-                engine.strobeHz = director.strobeHz
-                engine.speed = Settings.speedMultiplier() * director.speed
-            } else {
-                engine.setScene(Settings.effect, Settings.palette, 0.6f)
-                engine.strobe = 0f
-                engine.speed = Settings.speedMultiplier()
-                scene = if (Settings.outputMode == OutputMode.DDP) "${engine.effect.label} · ${engine.palette.name}" else "WLED effects"
-            }
-
-            try {
-                when (Settings.outputMode) {
-                    OutputMode.SOUND_SYNC -> {
-                        WledProtocol.syncPacket(frame, frame.beat, syncBuf)
-                        val dest = if (Settings.multicast || target == null) multicastAddr else target
-                        socket.send(DatagramPacket(syncBuf, syncBuf.size, dest, WledProtocol.SYNC_PORT))
-                    }
-                    OutputMode.DDP -> {
-                        engine.pixelCount = Settings.ledCount
-                        engine.mirror = Settings.mirror
-                        engine.flip = Settings.flip
-                        engine.blur = Settings.blur
-                        engine.trails = Settings.trails
-                        engine.brightness = Settings.brightness
-                        engine.richColors = Settings.richColors
-                        engine.paletteShift = Settings.paletteShift
-                        val rgb = engine.render(frame, dt)
-                        rgbOut = rgb
-                        val t = target
-                        if (t != null) {
-                            for (p in WledProtocol.ddpPackets(rgb, engine.pixelCount, seq)) {
-                                socket.send(DatagramPacket(p, p.size, t, WledProtocol.DDP_PORT))
-                            }
-                            seq = if (seq >= 15) 1 else seq + 1
-                        }
-                    }
-                }
-                if (errorShown) { errorShown = false; status(runningText(), true) }
-            } catch (e: Exception) {
-                if (!errorShown) { errorShown = true; status("Send failed: ${e.message}. On Wi-Fi?", true) }
-            }
+            val dt = if (lastFrameTime == 0L) 0.02f else ((frame.timeNanos - lastFrameTime) / 1e9f).coerceIn(0.001f, 0.1f)
             lastFrameTime = frame.timeNanos
+            show.process(frame, dt)
+            lastFrame = frame
 
             // The on-screen meter shows the delayed frame, i.e. exactly what the lights show.
+            val l = listener ?: continue
             val now = System.nanoTime()
-            if (now - lastUiPush > 30_000_000L || frame.beat) {
+            val uiInterval = if (Settings.batterySaver) 66_000_000L else 33_000_000L
+            if (now - lastUiPush > uiInterval || frame.beat) {
                 lastUiPush = now
-                val rgbCopy = rgbOut?.copyOf()
-                val sceneNow = scene
-                listener?.let { l -> main.post { l.onFrame(frame, rgbCopy, sceneNow) } }
+                val rgb = show.previewRgb
+                val scene = show.scene
+                main.post { l.onFrame(frame, rgb, scene) }
             }
         }
+        show.close()
+        runner = null
         socket.close()
     }
 
@@ -387,6 +359,9 @@ class AudioService : Service() {
         stopRequested = true
         senderThread?.let { LockSupport.unpark(it) }
         runCatching { record?.stop() }
+        runCatching { visualizer?.enabled = false; visualizer?.release() }
+        visualizer = null
+        visThread?.quitSafely(); visThread = null
         captureThread?.join(500)
         senderThread?.join(500)
         runCatching { record?.release() }
@@ -414,16 +389,14 @@ class AudioService : Service() {
 
     private fun buildNotification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Light sync", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Light show", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(
             this, 1, Intent(this, AudioService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("BeatBridge is syncing your lights")
+            .setContentTitle("BeatBridge light show is running")
             .setContentText("Tap to open")
             .setContentIntent(open)
             .setOngoing(true)
