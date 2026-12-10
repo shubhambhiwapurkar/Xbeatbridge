@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "BeatBridge"
-include(":core", ":app")
+include(":core", ":app", ":desktop")
