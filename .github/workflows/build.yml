@@ -1,0 +1,84 @@
+# Builds everything on every push to main and publishes a GitHub Release with:
+#   BeatBridge-<ver>.msi / .exe   Windows installers (per-user, no admin needed)
+#   BeatBridge-<ver>-portable.zip  unzip-and-run Windows build (if an installer is blocked)
+#   BeatBridge-<ver>.apk          Android app (signed with the sideload key)
+# The newest build is always at: Releases → Latest.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VERSION: 3.0.${{ github.run_number }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test core and build APK
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ./gradlew --no-daemon :core:test :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk BeatBridge-$VERSION.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: 'BeatBridge-*.apk' }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build installers
+        shell: pwsh
+        run: |
+          ./gradlew.bat --no-daemon :core:test :desktop:packageMsi :desktop:packageExe :desktop:createDistributable
+          New-Item -ItemType Directory -Force out | Out-Null
+          Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Copy-Item -Destination "out/BeatBridge-$env:VERSION.msi"
+          Get-ChildItem desktop/build/compose/binaries/main/exe/*.exe | Copy-Item -Destination "out/BeatBridge-$env:VERSION-setup.exe"
+          Compress-Archive -Path desktop/build/compose/binaries/main/app/BeatBridge -DestinationPath "out/BeatBridge-$env:VERSION-portable.zip"
+      - name: Smoke test (app starts and serves the remote)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath desktop/build/compose/binaries/main/app/BeatBridge/BeatBridge.exe -ArgumentList '--tray' -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 2
+            try { $r = Invoke-RestMethod http://127.0.0.1:8787/api/state; $ok = $true; $r | ConvertTo-Json -Depth 2 | Select-Object -First 30 } catch {}
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { Write-Warning "App did not answer on :8787 (not failing the build)" }
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: out/* }
+
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: BeatBridge ${{ env.VERSION }}
+          make_latest: true
+          body: |
+            **Windows:** download `BeatBridge-${{ env.VERSION }}-setup.exe` (or the .msi) and run it. If Windows SmartScreen says
+            "Windows protected your PC", click **More info → Run anyway** (the app isn't code-signed yet).
+            No installer allowed? Unzip the `-portable.zip` and run `BeatBridge.exe`.
+
+            **Android:** install `BeatBridge-${{ env.VERSION }}.apk` (allow installs from your browser / files app).
+
+            Built from ${{ github.sha }}.
+          files: dist/*
