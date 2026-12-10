@@ -1,0 +1,261 @@
+package app.beatbridge
+
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.log10
+import kotlin.math.log2
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * One analysed slice of audio, in the same shape WLED's AudioReactive usermod uses:
+ * 16 GEQ bands (0..254), a raw and a smoothed volume (0..255), a beat flag and the
+ * dominant frequency.
+ */
+class AudioFrame(
+    val timeNanos: Long,
+    val bands: IntArray,          // 16 values, 0..254
+    val volumeRaw: Float,         // 0..255
+    val volumeSmooth: Float,      // 0..255
+    val beat: Boolean,
+    val majorPeakHz: Float,
+    val peakMagnitude: Float,     // 0..~1000, WLED effects divide by 4/8/16
+    val bass: Float,              // 0..1 convenience values for the phone-side effects
+    val mid: Float,
+    val high: Float,
+)
+
+/**
+ * Turns mono PCM into [AudioFrame]s. Feed any number of samples with [process]; a frame is
+ * produced every [hopSize] samples from an FFT over the last [fftSize] samples.
+ *
+ * Band edges match WLED's default GEQ mapping (audio_reactive.h, fftCalc[0..15]), so the
+ * built-in sound reactive effects behave as they do with a microphone on the ESP32.
+ */
+class AudioAnalyzer(
+    val sampleRate: Int,
+    val fftSize: Int = 2048,
+    val hopSize: Int = 1024,
+) {
+    companion object {
+        const val NUM_BANDS = 16
+        /** WLED GEQ channel edges in Hz (16 bands, 17 edges). */
+        val BAND_EDGES_HZ = floatArrayOf(
+            43f, 86f, 129f, 216f, 301f, 430f, 560f, 818f, 1120f,
+            1421f, 1895f, 2412f, 3015f, 3704f, 4479f, 7106f, 9259f,
+        )
+        private const val SILENCE_DB = -75f
+    }
+
+    /** 0..1; higher = more reactive (less dynamic range needed to light up). */
+    @Volatile var sensitivity = 0.5f
+
+    private val window = FloatArray(fftSize) { (0.5 - 0.5 * cos(2 * PI * it / (fftSize - 1))).toFloat() }
+    private val windowSum = window.sum()
+    private val ring = FloatArray(fftSize)
+    private var ringPos = 0
+    private var sinceHop = 0
+    private var filled = 0
+
+    private val re = FloatArray(fftSize)
+    private val im = FloatArray(fftSize)
+    private val mag = FloatArray(fftSize / 2)
+    private val prevMag = FloatArray(fftSize / 2)
+    private val binHz = sampleRate.toFloat() / fftSize
+
+    private val bandLo = IntArray(NUM_BANDS)
+    private val bandHi = IntArray(NUM_BANDS)
+    private val bandTiltDb = FloatArray(NUM_BANDS)
+    private val smoothBands = FloatArray(NUM_BANDS)
+
+    private var bandPeakDb = -40f
+    private var volPeakDb = -30f
+    private var volSmooth = 0f
+
+    // Beat detection: spectral flux in the bass range against its recent history.
+    private val fluxHistory = FloatArray(43)
+    private var fluxPos = 0
+    private var lastBeatNanos = 0L
+    private var bassLoBin = 0
+    private var bassHiBin = 0
+
+    // Normalised bass/mid/high for the phone-side effects.
+    private var bassPeak = 1e-6f
+    private var midPeak = 1e-6f
+    private var highPeak = 1e-6f
+
+    init {
+        for (b in 0 until NUM_BANDS) {
+            // A bin belongs to the band its centre frequency falls in: [lo, hi).
+            val lo = ceil(BAND_EDGES_HZ[b] / binHz).toInt().coerceIn(1, fftSize / 2 - 1)
+            val hi = ceil(BAND_EDGES_HZ[b + 1] / binHz).toInt().coerceIn(lo + 1, fftSize / 2)
+            bandLo[b] = lo
+            bandHi[b] = hi
+            // Music falls off roughly 3 dB/octave (pink); tilt it flat around 1 kHz.
+            val centre = sqrt(BAND_EDGES_HZ[b] * BAND_EDGES_HZ[b + 1])
+            bandTiltDb[b] = 3f * log2(centre / 1000f)
+        }
+        bassLoBin = (40f / binHz).toInt().coerceAtLeast(1)
+        bassHiBin = (200f / binHz).toInt().coerceAtLeast(bassLoBin + 1)
+    }
+
+    /**
+     * Push [count] samples (range -1..1) starting at [offset]. [onFrame] is called for every
+     * completed hop. [timeNanos] is the capture time of the last sample in the block.
+     */
+    fun process(samples: FloatArray, offset: Int, count: Int, timeNanos: Long, onFrame: (AudioFrame) -> Unit) {
+        for (i in 0 until count) {
+            ring[ringPos] = samples[offset + i]
+            ringPos = (ringPos + 1) % fftSize
+            if (filled < fftSize) filled++
+            sinceHop++
+            if (sinceHop >= hopSize && filled >= fftSize) {
+                sinceHop = 0
+                val lagNanos = ((count - 1 - i).toLong() * 1_000_000_000L) / sampleRate
+                onFrame(analyse(timeNanos - lagNanos))
+            }
+        }
+    }
+
+    private fun analyse(timeNanos: Long): AudioFrame {
+        // Copy the ring (oldest first), window, and measure RMS of the newest hop.
+        var sumSq = 0.0
+        for (i in 0 until fftSize) {
+            val s = ring[(ringPos + i) % fftSize]
+            re[i] = s * window[i]
+            im[i] = 0f
+            if (i >= fftSize - hopSize) sumSq += (s * s).toDouble()
+        }
+        fft(re, im)
+        val scale = 2f / windowSum
+        for (k in 0 until fftSize / 2) {
+            mag[k] = sqrt(re[k] * re[k] + im[k] * im[k]) * scale
+        }
+
+        val rms = sqrt(sumSq / hopSize).toFloat()
+        val rmsDb = toDb(rms)
+        val silent = rmsDb < SILENCE_DB
+
+        // ---- Volume (0..255), auto-gain against a slowly decaying peak -------------------
+        volPeakDb = max(volPeakDb - 0.04f, max(rmsDb, -45f))
+        val volRange = 40f - 15f * sensitivity
+        var vol = ((rmsDb - (volPeakDb - volRange)) / volRange).coerceIn(0f, 1f)
+        vol = vol.pow(1.6f)
+        if (silent) vol = 0f
+        val volumeRaw = vol * 255f
+        volSmooth = if (volumeRaw > volSmooth) volSmooth * 0.4f + volumeRaw * 0.6f else volSmooth * 0.85f + volumeRaw * 0.15f
+
+        // ---- 16 GEQ bands -----------------------------------------------------------------
+        val bandDb = FloatArray(NUM_BANDS)
+        var frameMaxDb = -200f
+        for (b in 0 until NUM_BANDS) {
+            var p = 0f
+            for (k in bandLo[b] until bandHi[b]) p += mag[k] * mag[k]
+            val r = sqrt(p / (bandHi[b] - bandLo[b]))
+            bandDb[b] = toDb(r) + bandTiltDb[b]
+            frameMaxDb = max(frameMaxDb, bandDb[b])
+        }
+        bandPeakDb = max(bandPeakDb - 0.05f, max(frameMaxDb, -55f))
+        val range = 45f - 20f * sensitivity
+        val gamma = 2.2f - 1.0f * sensitivity
+        val bands = IntArray(NUM_BANDS)
+        for (b in 0 until NUM_BANDS) {
+            var v = ((bandDb[b] - (bandPeakDb - range)) / range).coerceIn(0f, 1f).pow(gamma)
+            if (silent) v = 0f
+            // WLED-like response: fast attack, ~0.85 decay per frame.
+            smoothBands[b] = if (v > smoothBands[b]) v else smoothBands[b] * 0.85f + v * 0.15f
+            bands[b] = (smoothBands[b] * 254f + 0.5f).toInt().coerceIn(0, 254)
+        }
+
+        // ---- Major peak frequency (parabolic interpolation) ------------------------------
+        val loK = (60f / binHz).toInt().coerceAtLeast(1)
+        val hiK = min((10000f / binHz).toInt(), fftSize / 2 - 2)
+        var pk = loK
+        for (k in loK..hiK) if (mag[k] > mag[pk]) pk = k
+        val a = mag[pk - 1]; val bb = mag[pk]; val c = mag[pk + 1]
+        val denom = a - 2 * bb + c
+        val delta = if (denom != 0f) (0.5f * (a - c) / denom).coerceIn(-0.5f, 0.5f) else 0f
+        val majorPeakHz = if (silent) 1f else ((pk + delta) * binHz)
+        val peakNorm = ((toDb(bb) - (bandPeakDb - range)) / range).coerceIn(0f, 1f)
+        val peakMagnitude = if (silent) 0f else peakNorm * peakNorm * 1000f
+
+        // ---- Beat: bass spectral flux above mean + 1.5 sd, at most every 250 ms ------------
+        var flux = 0f
+        for (k in bassLoBin..bassHiBin) {
+            val d = mag[k] - prevMag[k]
+            if (d > 0) flux += d
+        }
+        System.arraycopy(mag, 0, prevMag, 0, mag.size)
+        var mean = 0f
+        for (f in fluxHistory) mean += f
+        mean /= fluxHistory.size
+        var varSum = 0f
+        for (f in fluxHistory) varSum += (f - mean) * (f - mean)
+        val sd = sqrt(varSum / fluxHistory.size)
+        fluxHistory[fluxPos] = flux
+        fluxPos = (fluxPos + 1) % fluxHistory.size
+        val threshold = mean + (2.0f - sensitivity) * sd
+        val beat = !silent && flux > threshold && flux > 1e-4f &&
+            timeNanos - lastBeatNanos > 250_000_000L && vol > 0.15f
+        if (beat) lastBeatNanos = timeNanos
+
+        // ---- bass / mid / high, each 0..1 against its own decaying peak ----------------
+        fun range(lo: Int, hi: Int): Float { var s = 0f; for (b in lo..hi) s += smoothBands[b]; return s / (hi - lo + 1) }
+        val bassRaw = range(0, 3); val midRaw = range(4, 10); val highRaw = range(11, 15)
+        bassPeak = max(bassPeak * 0.995f, max(bassRaw, 0.2f))
+        midPeak = max(midPeak * 0.995f, max(midRaw, 0.2f))
+        highPeak = max(highPeak * 0.995f, max(highRaw, 0.2f))
+
+        return AudioFrame(
+            timeNanos = timeNanos,
+            bands = bands,
+            volumeRaw = volumeRaw,
+            volumeSmooth = volSmooth,
+            beat = beat,
+            majorPeakHz = majorPeakHz,
+            peakMagnitude = peakMagnitude,
+            bass = (bassRaw / bassPeak).coerceIn(0f, 1f),
+            mid = (midRaw / midPeak).coerceIn(0f, 1f),
+            high = (highRaw / highPeak).coerceIn(0f, 1f),
+        )
+    }
+
+    private fun toDb(x: Float): Float = 20f * log10(x + 1e-9f)
+}
+
+/** In-place iterative radix-2 complex FFT. Size must be a power of two. */
+internal fun fft(re: FloatArray, im: FloatArray) {
+    val n = re.size
+    var j = 0
+    for (i in 1 until n) {
+        var bit = n shr 1
+        while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+        j = j xor bit
+        if (i < j) {
+            var t = re[i]; re[i] = re[j]; re[j] = t
+            t = im[i]; im[i] = im[j]; im[j] = t
+        }
+    }
+    var len = 2
+    while (len <= n) {
+        val ang = -2.0 * PI / len
+        val wr = cos(ang).toFloat(); val wi = sin(ang).toFloat()
+        var i = 0
+        while (i < n) {
+            var cr = 1f; var ci = 0f
+            for (k in 0 until len / 2) {
+                val ar = re[i + k + len / 2]; val ai = im[i + k + len / 2]
+                val tr = ar * cr - ai * ci; val ti = ar * ci + ai * cr
+                re[i + k + len / 2] = re[i + k] - tr; im[i + k + len / 2] = im[i + k] - ti
+                re[i + k] += tr; im[i + k] += ti
+                val ncr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = ncr
+            }
+            i += len
+        }
+        len = len shl 1
+    }
+}
