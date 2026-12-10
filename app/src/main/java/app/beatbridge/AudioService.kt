@@ -30,6 +30,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 
 /**
@@ -39,7 +40,8 @@ import java.util.concurrent.locks.LockSupport
 class AudioService : Service() {
 
     interface Listener {
-        fun onFrame(frame: AudioFrame)
+        /** [rgb] is the LED output (phone effects mode only); [scene] describes what's showing. */
+        fun onFrame(frame: AudioFrame, rgb: ByteArray?, scene: String)
         fun onStatus(text: String, running: Boolean)
     }
 
@@ -57,6 +59,12 @@ class AudioService : Service() {
             private set
         @Volatile var lastStatus = "Stopped"
             private set
+
+        // Capture times of recent detected beats (System.nanoTime), for tap calibration.
+        private val beatTimes = LongArray(48)
+        private var beatPos = 0
+        fun recentBeats(): LongArray = synchronized(beatTimes) { beatTimes.filter { it != 0L }.sorted().toLongArray() }
+        private fun recordBeat(t: Long) = synchronized(beatTimes) { beatTimes[beatPos] = t; beatPos = (beatPos + 1) % beatTimes.size }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -184,6 +192,7 @@ class AudioService : Service() {
             val now = System.nanoTime()
             for (i in 0 until n) floats[i] = shorts[i] / 32768f
             analyzer.process(floats, 0, n, now) { frame ->
+                if (frame.beat) recordBeat(frame.timeNanos)
                 synchronized(queue) {
                     queue.addLast(frame)
                     while (queue.size > 400) queue.removeFirst()   // ~8 s; never grow unbounded
@@ -217,7 +226,15 @@ class AudioService : Service() {
         bindToWifi(socket)
         socket.broadcast = true
         val syncBuf = ByteArray(WledProtocol.SYNC_PACKET_SIZE)
-        val renderer = EffectRenderer(Settings.ledCount)
+        val engine = LightEngine(Settings.ledCount)
+        val director = ShowDirector()
+        var wasAuto = !Settings.autoShow
+        var scene = ""
+        var lastWledSwitch = 0L
+        val wledEffects = AtomicReference<List<String>?>(null)
+        val wledPalettes = AtomicReference<List<String>?>(null)
+        var wledScene = ""
+        var wledListsFor = ""
         var resolvedIp = ""
         var target: InetAddress? = null
         val multicastAddr = InetAddress.getByName(WledProtocol.SYNC_MULTICAST)
@@ -247,6 +264,57 @@ class AudioService : Service() {
                 if (ip.isNotEmpty() && target == null) status("Can't find WLED at \"$ip\"", true)
             }
 
+            val dt = if (lastFrameTime == 0L) 0.02f
+                     else ((frame.timeNanos - lastFrameTime) / 1e9f).coerceIn(0.001f, 0.1f)
+
+            // ---- decide what to show ----------------------------------------------------
+            val auto = Settings.autoShow
+            if (auto != wasAuto) { wasAuto = auto; if (auto) director.reset() }
+            var rgbOut: ByteArray? = null
+            if (Settings.outputMode == OutputMode.SOUND_SYNC && ip.isNotEmpty() && ip != wledListsFor) {
+                wledListsFor = ip
+                WledClient.effects(ip) { r -> wledEffects.set(r.getOrNull()) }
+                WledClient.palettes(ip) { r -> wledPalettes.set(r.getOrNull()) }
+            }
+            if (auto) {
+                director.style = Settings.showStyle
+                director.allowStrobe = Settings.allowStrobe
+                val change = director.update(frame, dt)
+                if (Settings.outputMode == OutputMode.DDP) {
+                    if (change != null) {
+                        engine.setScene(change.effect, change.palette, change.fadeSeconds)
+                        if (change.flash > 0f) engine.flash(change.flash)
+                    }
+                    scene = "${director.label} — ${engine.effect.label} · ${engine.palette.name}"
+                } else {
+                    val now = System.nanoTime()
+                    if (change != null && ip.isNotEmpty() && (now - lastWledSwitch > 3_000_000_000L || change.flash > 0f)) {
+                        val fxNames = wledEffects.get()
+                        if (fxNames != null) {
+                            val wanted = WledClient.soundEffects[change.energy].orEmpty()
+                            val ids = wanted.map { fxNames.indexOf(it) }.filter { it >= 0 }
+                            if (ids.isNotEmpty()) {
+                                val fx = ids[(Math.random() * ids.size).toInt()]
+                                val pals = wledPalettes.get()?.let { WledClient.showPaletteIds(it) }.orEmpty()
+                                val pal = if (pals.isNotEmpty()) pals[(Math.random() * pals.size).toInt()] else null
+                                WledClient.setEffect(ip, fx, pal, change.fadeSeconds)
+                                lastWledSwitch = now
+                                wledScene = "WLED: ${fxNames[fx]}"
+                            }
+                        }
+                    }
+                    scene = if (wledScene.isEmpty()) director.label else "${director.label} — $wledScene"
+                }
+                engine.strobe = director.strobe
+                engine.strobeHz = director.strobeHz
+                engine.speed = Settings.speedMultiplier() * director.speed
+            } else {
+                engine.setScene(Settings.effect, Settings.palette, 0.6f)
+                engine.strobe = 0f
+                engine.speed = Settings.speedMultiplier()
+                scene = if (Settings.outputMode == OutputMode.DDP) "${engine.effect.label} · ${engine.palette.name}" else "WLED effects"
+            }
+
             try {
                 when (Settings.outputMode) {
                     OutputMode.SOUND_SYNC -> {
@@ -255,17 +323,19 @@ class AudioService : Service() {
                         socket.send(DatagramPacket(syncBuf, syncBuf.size, dest, WledProtocol.SYNC_PORT))
                     }
                     OutputMode.DDP -> {
+                        engine.pixelCount = Settings.ledCount
+                        engine.mirror = Settings.mirror
+                        engine.flip = Settings.flip
+                        engine.blur = Settings.blur
+                        engine.trails = Settings.trails
+                        engine.brightness = Settings.brightness
+                        engine.richColors = Settings.richColors
+                        engine.paletteShift = Settings.paletteShift
+                        val rgb = engine.render(frame, dt)
+                        rgbOut = rgb
                         val t = target
                         if (t != null) {
-                            renderer.pixelCount = Settings.ledCount.coerceIn(1, 4096)
-                            renderer.effect = Settings.effect
-                            renderer.mirror = Settings.mirror
-                            renderer.brightness = Settings.brightness
-                            renderer.hueShift = Settings.hueShift
-                            val dt = if (lastFrameTime == 0L) 0.02f
-                                     else ((frame.timeNanos - lastFrameTime) / 1e9f).coerceIn(0.001f, 0.1f)
-                            val rgb = renderer.render(frame, dt)
-                            for (p in WledProtocol.ddpPackets(rgb, renderer.pixelCount, seq)) {
+                            for (p in WledProtocol.ddpPackets(rgb, engine.pixelCount, seq)) {
                                 socket.send(DatagramPacket(p, p.size, t, WledProtocol.DDP_PORT))
                             }
                             seq = if (seq >= 15) 1 else seq + 1
@@ -282,7 +352,9 @@ class AudioService : Service() {
             val now = System.nanoTime()
             if (now - lastUiPush > 30_000_000L || frame.beat) {
                 lastUiPush = now
-                listener?.let { l -> main.post { l.onFrame(frame) } }
+                val rgbCopy = rgbOut?.copyOf()
+                val sceneNow = scene
+                listener?.let { l -> main.post { l.onFrame(frame, rgbCopy, sceneNow) } }
             }
         }
         socket.close()

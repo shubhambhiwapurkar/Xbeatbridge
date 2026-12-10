@@ -27,7 +27,11 @@ class AudioFrame(
     val bass: Float,              // 0..1 convenience values for the phone-side effects
     val mid: Float,
     val high: Float,
-)
+) {
+    companion object {
+        val SILENT = AudioFrame(0, IntArray(16), 0f, 0f, false, 1f, 0f, 0f, 0f, 0f)
+    }
+}
 
 /**
  * Turns mono PCM into [AudioFrame]s. Feed any number of samples with [process]; a frame is
