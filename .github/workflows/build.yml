@@ -63,6 +63,14 @@ jobs:
           }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) { Write-Warning "App did not answer on :8787 (not failing the build)" }
+      - name: Embedded WLED browser works in the packaged app
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath desktop/build/compose/binaries/main/app/BeatBridge/BeatBridge.exe -ArgumentList '--selftest-web' -PassThru -Wait
+          $f = Join-Path $env:APPDATA 'BeatBridge\selftest.txt'
+          $r = if (Test-Path $f) { Get-Content $f -Raw } else { 'no result file' }
+          Write-Output "exit $($p.ExitCode): $r"
+          if (-not $r.StartsWith('WEBVIEW OK')) { throw "embedded browser self-test failed: $r" }
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: out/* }
 

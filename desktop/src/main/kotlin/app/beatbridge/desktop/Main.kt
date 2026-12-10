@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.merge
  * Command line: `--tray` starts hidden in the tray (used by "Start with Windows").
  */
 fun main(args: Array<String>) {
+    if ("--selftest-web" in args) webSelfTest()
     DesktopConfig.load()
     if (!SingleInstance.acquire()) {
         // Already running (e.g. started with Windows): bring that window forward and quit.
@@ -111,18 +112,21 @@ fun App() {
     // BB_SCREEN picks the first screen (used for screenshots in CI/dev).
     var screen by remember { mutableStateOf(System.getenv("BB_SCREEN")?.let { n -> Screen.entries.firstOrNull { it.name == n } } ?: Screen.LIVE) }
     var local by remember { mutableIntStateOf(0) }
+    // The WLED being controlled on the Lights screen (BB_WLED=host opens one directly, for screenshots).
+    var wled by remember { mutableStateOf(System.getenv("BB_WLED")?.let { app.beatbridge.Device("WLED", it) }) }
     val version = rememberConfigVersion() + local
     val bump: () -> Unit = { local++ }
     Surface(Modifier.fillMaxSize(), color = C.bg) {
         Row(Modifier.fillMaxSize()) {
-            Sidebar(screen) { screen = it }
+            Sidebar(screen) { screen = it; wled = null }
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 when (screen) {
                     Screen.LIVE -> LiveScreen(version, bump)
                     Screen.EFFECTS -> EffectsScreen(version, bump)
                     Screen.COLOURS -> ColoursScreen(version, bump)
                     Screen.DJ -> DjScreen(version, bump)
-                    Screen.DEVICES -> DevicesScreen(version, bump)
+                    Screen.DEVICES -> wled?.let { d -> WledScreen(d.host, d.name) { wled = null } }
+                        ?: DevicesScreen(version, bump) { wled = it }
                     Screen.REMOTE -> RemoteScreen()
                     Screen.SETTINGS -> SettingsScreen(version, bump)
                 }

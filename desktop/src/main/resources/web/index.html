@@ -356,6 +356,8 @@ input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 
+.dev-open { color: #FF8A3D; font-size: 13px; font-weight: 650; text-decoration: none; padding: 8px 10px; margin-right: 6px;
+  border: 1px solid var(--border); border-radius: 12px; white-space: nowrap; }
 /* AI DJ card */
 .dj-now { font-size: 15px; font-weight: 650; }
 .dj-now small { display: block; color: var(--dim); font-weight: 500; font-size: 13px; margin-top: 2px; }
@@ -1057,6 +1059,7 @@ function renderDevices() {
       '<span class="dot ' + (d.online ? 'on' : 'off') + '"></span></div>' +
       '<div class="dev-meta"><b>' + esc(d.name || d.host) + '</b><span>' + esc(d.host) + (d.leds ? ' · ' + esc(d.leds) + ' LEDs' : '') +
         (d.online ? '' : ' · <span class="off-tag">offline</span>') + '</span></div>' +
+      '<a class="dev-open" href="http://' + esc(d.host) + '/" target="_blank" rel="noopener">WLED app</a>' +
       '<button class="switch" role="switch" data-host="' + esc(d.host) + '" aria-checked="' + (!!d.enabled) + '" aria-label="' + esc(d.name || d.host) + '"></button>' +
     '</div>').join('');
 }

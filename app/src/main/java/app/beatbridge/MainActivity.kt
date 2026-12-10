@@ -188,7 +188,8 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         deviceChip = text("", 13f, bold = true).apply {
             setPadding(dp(12), dp(6), dp(12), dp(6))
             background = rounded(UiColors.surface2, 16)
-            setOnClickListener { selectTab(TAB_SETUP) }
+            // Tap the light's name to control it like the WLED app; no light yet → Setup.
+            setOnClickListener { if (Settings.wledIp.isBlank()) selectTab(TAB_SETUP) else WledActivity.open(this@MainActivity, Settings.wledIp, Settings.deviceName) }
         }
         head.addView(deviceChip)
         p.addView(head)
@@ -307,7 +308,7 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
             Settings.deviceName.isNotBlank() -> Settings.deviceName
             else -> Settings.wledIp
         }
-        deviceChip.text = "●  $name"
+        deviceChip.text = if (Settings.wledIp.isBlank()) "●  $name" else "●  $name  ›"
         deviceChip.setTextColor(if (Settings.wledIp.isBlank()) UiColors.dim else UiColors.good)
     }
 
@@ -515,6 +516,9 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         ipRow.addView(pillButton("Connect", false) { useDevice(ipEdit.text.toString().trim(), "") })
         dev.addView(ipRow)
         if (infoText.isNotEmpty()) dev.addView(text(infoText, 13f, UiColors.dim).apply { setPadding(0, dp(10), 0, 0) })
+        if (Settings.wledIp.isNotBlank()) dev.addView(pillButton("Control this WLED (colours, effects, presets, settings)", true) {
+            WledActivity.open(this, Settings.wledIp, Settings.deviceName)
+        }, topMargin(12))
         if (Settings.outputMode == OutputMode.DDP) {
             val countRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, 0) }
             countRow.addView(text("Number of LEDs", 15f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))

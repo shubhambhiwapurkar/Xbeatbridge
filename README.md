@@ -85,6 +85,27 @@ in time; animations are a bit less smooth.
     media-session search. True queueing in Spotify would need its SDK plus a developer key and a
     Premium login, which is on the roadmap.
 
+## WLED controls built in
+
+You don't need the separate WLED app. Open a light from **Lights → Control** (Windows) or tap its
+name on the Live tab (Android):
+
+- **Controls**: power, brightness, colours (three colour slots), all of WLED's own effects and
+  palettes with search, speed and intensity, presets, nightlight, reverse and mirror, per-segment
+  on/off and brightness.
+- **WLED app**: WLED's complete web app embedded in BeatBridge. Everything the official app does,
+  including segments, the colour wheel and saving presets.
+- **Settings**: WLED's own setting pages (Wi-Fi, LED preferences, 2D, sync, time and macros,
+  usermods, security), firmware update and reboot.
+
+While BeatBridge's music show is streaming (DDP), WLED shows that instead of its own effects.
+The WLED screen says so and offers to pause the show. The phone remote's Lights list links to
+each WLED's app too.
+
+Windows draws the embedded page with JavaFX's browser. WLED's icon font may show as squares
+there, but everything works, and *Open in browser* is one click away. Android uses Chromium, so
+it looks exactly like the WLED app.
+
 ## Light modes
 
 | Mode | What it does | Needs |

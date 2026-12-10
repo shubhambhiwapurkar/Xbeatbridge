@@ -24,11 +24,15 @@ About 15 minutes. Tick what works and note anything odd. The two logs below help
    - [ ] Turn it on. *Now playing* shows the Spotify or browser song.
    - [ ] Change the song: style and colours change.
    - [ ] Type "make it purple", "no strobes" and "skip".
-7. **Tray and startup**:
+7. **WLED controls** (Lights → Control):
+   - [ ] Pause the show first (the banner offers it).
+   - [ ] Power, brightness, a colour swatch, an effect, a palette and a preset all change the light.
+   - [ ] *WLED app* tab shows WLED's own interface. *Settings → LED preferences* opens inside the app.
+8. **Tray and startup**:
    - [ ] Closing the window keeps BeatBridge in the tray (icon by the clock); tray menu works.
    - [ ] Opening BeatBridge again brings back the same window instead of starting a second copy.
    - [ ] *Settings → Start with Windows*, then sign out and in: it's in the tray and the lights run.
-8. **Delay**: if lights and sound feel off, adjust *Delay* on Live (wired speakers ≈ 0–60 ms).
+9. **Delay**: if lights and sound feel off, adjust *Delay* on Live (wired speakers ≈ 0–60 ms).
 
 **Logs if something fails**:
 - `%APPDATA%\BeatBridge\bin\loopback.log` (audio capture)
@@ -51,4 +55,8 @@ About 15 minutes. Tick what works and note anything odd. The two logs below help
    - [ ] "On-device AI" status: does it say *ready* or *Ready to download*? It depends on the phone.
    - [ ] Hold to talk: "more energy", "make it blue", "skip".
    - [ ] "play <song>": does your music app play it?
-5. **Setup → BeatBridge on your PC → Find my PC**: [ ] it lists the PC and opens its remote.
+5. **WLED controls**: tap the light's name at the top of Live (or Setup → *Control this WLED*).
+   - [ ] Stop the show first.
+   - [ ] Colours, effects and presets work.
+   - [ ] *WLED app* and *Settings* tabs show WLED's own pages.
+6. **Setup → BeatBridge on your PC → Find my PC**: [ ] it lists the PC and opens its remote.

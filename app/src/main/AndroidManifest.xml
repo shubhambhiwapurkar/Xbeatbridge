@@ -40,6 +40,13 @@
             </intent-filter>
         </activity>
 
+        <!-- The WLED app inside BeatBridge (native controls + WLED's own web app and settings). -->
+        <activity
+            android:name=".WledActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".AudioService"
             android:exported="false"

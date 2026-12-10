@@ -181,7 +181,7 @@ fun ColoursScreen(version: Int, bump: () -> Unit) {
 // ---------------------------------------------------------------- Devices
 
 @Composable
-fun DevicesScreen(version: Int, bump: () -> Unit) {
+fun DevicesScreen(version: Int, bump: () -> Unit, onControl: (Device) -> Unit = {}) {
     val cfg = DesktopConfig
     val scanning by Network.scanning.collectAsState()
     @Suppress("UNUSED_EXPRESSION") version
@@ -196,7 +196,7 @@ fun DevicesScreen(version: Int, bump: () -> Unit) {
                     modifier = Modifier.padding(top = 6.dp))
             }
         }
-        for (d in cfg.devices) DeviceCard(d, bump)
+        for (d in cfg.devices) DeviceCard(d, bump, onControl)
         Card(title = "Add a light by IP address") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(
@@ -221,7 +221,7 @@ fun DevicesScreen(version: Int, bump: () -> Unit) {
 }
 
 @Composable
-private fun DeviceCard(d: Device, bump: () -> Unit) {
+private fun DeviceCard(d: Device, bump: () -> Unit, onControl: (Device) -> Unit) {
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             StatusDot(d.online)
@@ -231,7 +231,7 @@ private fun DeviceCard(d: Device, bump: () -> Unit) {
                 SmallText("${d.host} · ${d.leds} LEDs · " + (if (d.online) "online" else "not answering") +
                     if (d.hasAudioReactive) " · Audio Reactive" else "")
             }
-            PillButton("Open") { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("http://${d.host}/")) } }
+            PillButton("Control", primary = true) { onControl(d) }
             Spacer(Modifier.width(8.dp))
             PillButton("Remove") { DesktopConfig.devices.remove(d); changed(bump); Network.devicesVersion.value++ }
             Spacer(Modifier.width(8.dp))
