@@ -33,6 +33,12 @@ Every push to `main` builds everything on GitHub Actions and publishes a release
    - **Lights**: add a WLED by IP, or switch individual lights on and off.
    - **Phone remote**: scan the QR code with your phone to control the show from the sofa.
    - **Settings → Start with Windows**: runs quietly in the tray after sign-in.
+   - **AI DJ** (experimental): reads what Windows is playing (Spotify, browser tabs, media apps)
+     and matches the show style and colours to each song. Type requests like "more energy",
+     "make it purple", "no strobes", "skip" or "play Daft Punk", here or in the phone remote.
+
+Opening BeatBridge a second time just brings the running window forward, so two copies never
+fight over the lights.
 
 How it hears the PC: a small bundled helper (`bb-loopback.exe`, source in `desktop/native/`)
 uses Windows' WASAPI loopback, the official way to capture "what you hear". There are no virtual
@@ -125,7 +131,7 @@ ones. It is not for app stores.
 
 ## Roadmap
 
-- AI DJ on Windows: read Windows' media sessions; run a local model through ONNX/DirectML
+- AI DJ on Windows: a local language model (ONNX/DirectML) on top of today's rules, plus voice
 - More outputs: sACN/E1.31, Art-Net, Philips Hue Entertainment, Govee LAN, OpenRGB
 - macOS (Core Audio process taps) and Linux (PipeWire monitor) capture
 - 2D matrix effects, segment mapping across several WLEDs, and beat-synced presets

@@ -40,10 +40,31 @@ def make_wav(path, seconds, pulses=False):
         w.writeframes(bytes(buf))
 
 
+class _Player:
+    def __init__(self, t): self.t = t
+    def wait(self, timeout=None): self.t.join(timeout)
+
+
 def play_async(path):
-    """Plays a WAV on the default output through .NET's SoundPlayer in its own process (errors are printed)."""
-    cmd = "(New-Object Media.SoundPlayer '%s').PlaySync()" % path
-    return subprocess.Popen(["powershell", "-NoProfile", "-Command", cmd])
+    """Plays a WAV on the default output. Prefers WASAPI (python-soundcard); falls back to .NET SoundPlayer."""
+    try:
+        import numpy as np
+        import soundcard as sc
+        with wave.open(path, "rb") as w:
+            raw = w.readframes(w.getnframes())
+        data = np.frombuffer(raw, dtype="<i2").reshape(-1, 2).astype("float32") / 32768.0
+
+        def run():
+            try:
+                sc.default_speaker().play(data, samplerate=48000)
+            except Exception as e:
+                print("playback error:", e)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return _Player(t)
+    except ImportError:
+        cmd = "(New-Object Media.SoundPlayer '%s').PlaySync()" % path
+        return subprocess.Popen(["powershell", "-NoProfile", "-Command", cmd])
 
 
 def reference_loopback():
