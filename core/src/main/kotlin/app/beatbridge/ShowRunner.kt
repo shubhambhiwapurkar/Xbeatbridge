@@ -71,6 +71,7 @@ class ShowRunner(
         if (auto) {
             director.style = cfg.showStyle
             director.allowStrobe = cfg.allowStrobe
+            director.preferredPalettes = cfg.djPalettes
             change = director.update(frame, dt)
             if (nextRequested) { nextRequested = false; change = director.forceNext() }
         } else nextRequested = false

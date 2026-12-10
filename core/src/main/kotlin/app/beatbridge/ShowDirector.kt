@@ -57,6 +57,8 @@ class SceneChange(
 class ShowDirector(seed: Long = System.nanoTime()) {
     var style = ShowStyle.CONCERT
     var allowStrobe = true
+    /** Palettes the AI DJ picked for the current song; preferred over the style's own list when set. */
+    var preferredPalettes: List<String> = emptyList()
 
     var section = Section.INTRO
         private set
@@ -239,7 +241,12 @@ class ShowDirector(seed: Long = System.nanoTime()) {
         if (pool.isEmpty()) pool = Effect.entries.filter { it !in banned && it != currentEffect }
         val effect = pool[rnd.nextInt(pool.size)]
 
-        val names = if (hotPalette) style.dropPalettes else style.palettes
+        val dj = preferredPalettes.filter { n -> Palettes.all.any { it.name == n } }
+        val names = when {
+            dj.isNotEmpty() && rnd.nextFloat() < (if (hotPalette) 0.5f else 0.8f) -> dj
+            hotPalette -> style.dropPalettes
+            else -> style.palettes
+        }
         val choices = names.map { Palettes.byName(it) }.filter { it != currentPalette }.ifEmpty { Palettes.all }
         val palette = choices[rnd.nextInt(choices.size)]
 

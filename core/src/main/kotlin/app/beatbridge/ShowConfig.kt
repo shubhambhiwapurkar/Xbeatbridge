@@ -50,6 +50,8 @@ open class ShowConfig {
     @Volatile var wledPal = -1
 
     @Volatile var batterySaver = false
+    /** Set by the AI DJ for the current song (not saved): Auto Show favours these palettes. */
+    @Volatile var djPalettes: List<String> = emptyList()
 
     fun speedMultiplier() = 0.25f + speed * speed * 2.25f
 

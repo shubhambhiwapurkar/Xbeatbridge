@@ -7,7 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
 
-class FoundDevice(val name: String, val host: String)
+class FoundDevice(val name: String, val host: String, val port: Int = 80)
 
 /** Async wrappers around the shared [WledApi]. Callbacks run on the main thread. */
 object WledClient {
@@ -44,7 +44,7 @@ object WledClient {
      * Finds WLED devices on the Wi-Fi through mDNS (WLED advertises "_wled._tcp").
      * Calls [onFound] for each device and [onDone] after [seconds].
      */
-    fun discover(ctx: Context, seconds: Int, onFound: (FoundDevice) -> Unit, onDone: () -> Unit) {
+    fun discover(ctx: Context, seconds: Int, onFound: (FoundDevice) -> Unit, onDone: () -> Unit, type: String = "_wled._tcp") {
         val nsd = ctx.getSystemService(NsdManager::class.java)
         val pending = ArrayDeque<NsdServiceInfo>()
         var resolving = false
@@ -64,7 +64,7 @@ object WledClient {
                     val host = s.host?.hostAddress
                     main.post {
                         resolving = false
-                        if (host != null && seen.add(host)) onFound(FoundDevice(s.serviceName, host))
+                        if (host != null && seen.add(host)) onFound(FoundDevice(s.serviceName, host, s.port))
                         resolveNext()
                     }
                 }
@@ -81,7 +81,7 @@ object WledClient {
                 main.post { pending.addLast(s); resolveNext() }
             }
         }
-        runCatching { nsd.discoverServices("_wled._tcp", NsdManager.PROTOCOL_DNS_SD, listener) }
+        runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }
             .onFailure { main.post(onDone); return }
         main.postDelayed({
             runCatching { nsd.stopServiceDiscovery(listener) }

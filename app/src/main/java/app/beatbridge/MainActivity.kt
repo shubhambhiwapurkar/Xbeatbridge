@@ -23,8 +23,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import kotlinx.coroutines.launch
 
-class MainActivity : Activity(), AudioService.Listener {
+class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
+
+    private companion object { const val TAB_DJ = 3; const val TAB_SETUP = 4 }
 
     private val reqPerms = 1
     private val reqCapture = 2
@@ -45,6 +48,7 @@ class MainActivity : Activity(), AudioService.Listener {
     private lateinit var effectsPage: LinearLayout
     private lateinit var colorsPage: LinearLayout
     private lateinit var setupPage: LinearLayout
+    private lateinit var djPage: LinearLayout
 
     // WLED lists for "WLED effects" mode
     private var wledEffects: List<String>? = null
@@ -59,6 +63,13 @@ class MainActivity : Activity(), AudioService.Listener {
     private var calibrating = false
     private var lastPreviewPixels = 60
 
+    // PC remote + DJ
+    private val pcs = ArrayList<FoundDevice>()
+    private var pcScanning = false
+    private var voice: android.speech.SpeechRecognizer? = null
+    private var listening = false
+    private var djReply = ""
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Settings.load(this)
@@ -66,7 +77,7 @@ class MainActivity : Activity(), AudioService.Listener {
         window.navigationBarColor = UiColors.surface
         setContentView(buildShell())
         renderAll()
-        selectTab(if (Settings.wledIp.isBlank()) 3 else 0)
+        selectTab(if (Settings.wledIp.isBlank()) TAB_SETUP else 0)
         if (Settings.wledIp.isBlank()) startScan()
         else WledClient.info(Settings.wledIp) { r -> r.getOrNull()?.let { applyInfo(it) } }
     }
@@ -75,13 +86,22 @@ class MainActivity : Activity(), AudioService.Listener {
         super.onResume()
         AudioService.listener = this
         onStatus(AudioService.lastStatus, AudioService.running)
+        AiDj.foreground = true
+        AiDj.listener = this
+        if (Settings.aiDj) AiDj.start(this)
+        if (tab == TAB_DJ) renderDj()
     }
 
     override fun onPause() {
         super.onPause()
         Settings.save(this)
         if (AudioService.listener === this) AudioService.listener = null
+        AiDj.foreground = false
+        if (AiDj.listener === this) AiDj.listener = null
+        voice?.destroy(); voice = null; listening = false
     }
+
+    override fun onDjChanged() { if (tab == TAB_DJ) renderDj() }
 
     // ---- service callbacks -------------------------------------------------------------------
 
@@ -107,8 +127,8 @@ class MainActivity : Activity(), AudioService.Listener {
 
         val livePage = page()
         buildLive(livePage)
-        effectsPage = page(); colorsPage = page(); setupPage = page()
-        for (p in listOf(livePage, effectsPage, colorsPage, setupPage)) {
+        effectsPage = page(); colorsPage = page(); djPage = page(); setupPage = page()
+        for (p in listOf(livePage, effectsPage, colorsPage, djPage, setupPage)) {
             val sv = ScrollView(this).apply { isFillViewport = true; addView(p) }
             pages += sv
             content.addView(sv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -119,7 +139,7 @@ class MainActivity : Activity(), AudioService.Listener {
             setBackgroundColor(UiColors.surface)
             setPadding(0, dp(6), 0, dp(6))
         }
-        listOf("◉" to "Live", "✦" to "Effects", "◐" to "Colours", "⚙" to "Setup").forEachIndexed { i, (icon, label) ->
+        listOf("◉" to "Live", "✦" to "Effects", "◐" to "Colours", "♫" to "DJ", "⚙" to "Setup").forEachIndexed { i, (icon, label) ->
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 setPadding(0, dp(4), 0, dp(4))
@@ -147,11 +167,12 @@ class MainActivity : Activity(), AudioService.Listener {
             for (j in 0 until item.childCount) (item.getChildAt(j) as TextView).setTextColor(c)
         }
         if (Settings.outputMode == OutputMode.SOUND_SYNC && (i == 1 || i == 2)) loadWledLists()
+        if (i == TAB_DJ) renderDj()
         hideKeyboard()
     }
 
     private fun renderAll() {
-        renderLiveDynamic(); renderEffects(); renderColors(); renderSetup()
+        renderLiveDynamic(); renderEffects(); renderColors(); renderDj(); renderSetup()
     }
 
     private fun pageHeader(p: LinearLayout, title: String, sub: String) {
@@ -167,7 +188,7 @@ class MainActivity : Activity(), AudioService.Listener {
         deviceChip = text("", 13f, bold = true).apply {
             setPadding(dp(12), dp(6), dp(12), dp(6))
             background = rounded(UiColors.surface2, 16)
-            setOnClickListener { selectTab(3) }
+            setOnClickListener { selectTab(TAB_SETUP) }
         }
         head.addView(deviceChip)
         p.addView(head)
@@ -204,7 +225,7 @@ class MainActivity : Activity(), AudioService.Listener {
         if (Settings.wledIp.isBlank()) {
             val c = card()
             c.addView(cardTitle("Connect your lights", "BeatBridge needs to know which WLED to talk to."))
-            c.addView(pillButton("Find my WLED", true) { selectTab(3); startScan() })
+            c.addView(pillButton("Find my WLED", true) { selectTab(TAB_SETUP); startScan() })
             d.addView(c)
         }
 
@@ -225,6 +246,15 @@ class MainActivity : Activity(), AudioService.Listener {
             })
             show.addView(styles)
             show.addView(text(Settings.showStyle.blurb, 13f, UiColors.accentB).apply { setPadding(0, dp(10), 0, dp(4)) })
+            val acts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6), 0, dp(4)) }
+            acts.addView(pillButton("Next scene", false) {
+                AudioService.runner?.requestNextScene() ?: toast("Start the show first")
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            acts.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+            acts.addView(pillButton("Flash", false) {
+                AudioService.runner?.requestFlash() ?: toast("Start the show first")
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            show.addView(acts)
             show.addView(toggleRow("Strobe & flashes", "Turn off if flashing light bothers anyone", Settings.allowStrobe) {
                 Settings.allowStrobe = it; save()
             })
@@ -502,13 +532,23 @@ class MainActivity : Activity(), AudioService.Listener {
         // Audio source
         val src = card()
         src.addView(cardTitle("Listen to"))
-        src.addView(Segmented(this, listOf("Phone audio", "Microphone"), if (Settings.source == AudioSource.PHONE_AUDIO) 0 else 1) {
-            Settings.source = if (it == 0) AudioSource.PHONE_AUDIO else AudioSource.MICROPHONE; save()
+        val sources = listOf(AudioSource.PHONE_AUDIO, AudioSource.NO_PROMPT, AudioSource.MICROPHONE)
+        src.addView(Segmented(this, listOf("Phone audio", "No-prompt β", "Microphone"), sources.indexOf(Settings.source)) {
+            Settings.source = sources[it]; save(); renderSetup()
         })
         src.addView(text(
-            "Phone audio hears Spotify, YouTube and other apps directly, even on Bluetooth earphones. " +
-            "Microphone listens to the room. Changes apply the next time you start the show.", 13f, UiColors.dim,
+            when (Settings.source) {
+                AudioSource.PHONE_AUDIO -> "Recommended. Hears Spotify, YouTube and other apps directly, even on Bluetooth earphones. " +
+                    "Android asks once per start (\"recording or casting\"); only audio is captured, never the screen."
+                AudioSource.NO_PROMPT -> "Experimental. Uses Android's old Visualizer, so there's no prompt at all. Lower quality " +
+                    "(about 20 updates a second) and some phones only give silence. If the lights stay still, switch back to Phone audio."
+                AudioSource.MICROPHONE -> "Listens to the room through the microphone. For speakers, not earphones."
+            } + " Changes apply the next time you start the show.", 13f, UiColors.dim,
         ).apply { setPadding(0, dp(10), 0, 0) })
+        src.addView(toggleRow("Battery saver", "Fewer updates and no Wi-Fi boost. Lights stay in sync; animations are a bit less smooth.", Settings.batterySaver) {
+            Settings.batterySaver = it; save()
+            if (AudioService.running) toast("Applies next time you start the show")
+        })
         p.addView(src)
 
         // Timing
@@ -548,6 +588,26 @@ class MainActivity : Activity(), AudioService.Listener {
             })
             p.addView(sync)
         }
+
+        val pc = card()
+        pc.addView(cardTitle("BeatBridge on your PC", "Got the Windows app? Control it from here."))
+        pc.addView(pillButton(if (pcScanning) "Searching…" else "Find my PC", false) { findPcs() })
+        for (fd in pcs) {
+            pc.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = rounded(UiColors.surface2, 14)
+                addView(text(fd.name, 15f, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(text("Open remote ›", 13f, UiColors.accentB, bold = true))
+                setOnClickListener {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("http://${fd.host}:${fd.port}/"))) }
+                }
+            }, topMargin(8))
+        }
+        if (!pcScanning && pcs.isEmpty()) pc.addView(text(
+            "The PC app shows a QR code under Phone remote; scanning it works too.", 13f, UiColors.dim,
+        ).apply { setPadding(0, dp(10), 0, 0) })
+        p.addView(pc)
 
         val help = card()
         help.addView(cardTitle("Good to know"))
@@ -630,7 +690,7 @@ class MainActivity : Activity(), AudioService.Listener {
             return
         }
         if (Settings.wledIp.isBlank() && !(Settings.outputMode == OutputMode.SOUND_SYNC && Settings.multicast)) {
-            toast("Connect your WLED first"); selectTab(3); return
+            toast("Connect your WLED first"); selectTab(TAB_SETUP); return
         }
         val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) needed += Manifest.permission.POST_NOTIFICATIONS
@@ -670,6 +730,181 @@ class MainActivity : Activity(), AudioService.Listener {
                 .putExtra(AudioService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(AudioService.EXTRA_RESULT_DATA, data),
         )
+    }
+
+    private fun findPcs() {
+        if (pcScanning) return
+        pcScanning = true; pcs.clear(); renderSetup()
+        WledClient.discover(this, 5, onFound = { pcs += it; renderSetup() }, onDone = { pcScanning = false; renderSetup() }, type = "_beatbridge._tcp")
+    }
+
+    // ---- DJ tab ------------------------------------------------------------------------------
+
+    private fun renderDj() {
+        val p = djPage
+        p.removeAllViews()
+        pageHeader(p, "AI DJ", "Experimental: a lighting DJ that listens to your songs")
+
+        val main = card()
+        main.addView(toggleRow("AI DJ", "Reads what's playing and picks the show style and colours for every song", Settings.aiDj) {
+            Settings.aiDj = it; save()
+            if (it) { Settings.autoShow = true; AiDj.start(this) } else { AiDj.stop(); Settings.djPalettes = emptyList() }
+            renderDj(); renderLiveDynamic()
+        })
+        p.addView(main)
+        if (!Settings.aiDj) {
+            p.addView(card().apply {
+                addView(cardTitle("What it does"))
+                addView(text(
+                    "• Knows the song from your music app and matches the lights: chill songs get slow ocean colours, " +
+                    "techno gets club strobes, rock gets fire.\n\n" +
+                    "• Uses the AI built into newer phones (Gemini Nano on Pixel 9/10, Galaxy S25 and others) when it's there. " +
+                    "It runs on the phone: nothing is sent anywhere.\n\n" +
+                    "• Talk to it: \"more energy\", \"make it blue\", \"no strobes\", \"play Daft Punk\", \"skip\".\n\n" +
+                    "• Can line up the next song in your music app.", 13.5f, UiColors.dim,
+                ))
+            })
+            return
+        }
+
+        // Access to the music app
+        if (!NowPlaying.hasAccess(this)) {
+            p.addView(card().apply {
+                addView(cardTitle("Let the DJ see your music", "Android calls this \"notification access\". BeatBridge only reads the song title, artist and controls."))
+                addView(pillButton("Allow access", true) { NowPlaying.openAccessSettings(this@MainActivity) }, topMargin(4))
+                addView(text(
+                    "Installed from an APK? On Android 13+ you may first need: Settings → Apps → BeatBridge → ⋮ → Allow restricted settings.",
+                    12.5f, UiColors.dim,
+                ).apply { setPadding(0, dp(10), 0, 0) })
+            })
+        }
+
+        // Now playing
+        val now = card()
+        now.addView(cardTitle("Now playing"))
+        val t = NowPlaying.track
+        now.addView(text(t?.title ?: "Nothing yet. Play a song in any music app.", 18f, bold = true))
+        if (t != null) now.addView(text(listOf(t.artist, appName(t.app)).filter { it.isNotBlank() }.joinToString(" · "), 13.5f, UiColors.dim))
+        AiDj.decision?.let { d ->
+            now.addView(text("${d.style.label} · ${d.palettes.joinToString(" / ")}", 15f, UiColors.accentB, bold = true).apply { setPadding(0, dp(12), 0, dp(2)) })
+            now.addView(text((if (d.fromAi) "On-device AI: " else "Rules: ") + d.reason, 13f, UiColors.dim))
+            val bars = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+            for (n in d.palettes.take(4)) bars.addView(PaletteBar(this, Palettes.byName(n)), LinearLayout.LayoutParams(0, dp(10), 1f).apply { rightMargin = dp(6) })
+            now.addView(bars)
+        }
+        if (t != null) now.addView(pillButton("Re-pick for this song", false) { AiDj.retune() }, topMargin(12))
+        now.addView(toggleRow("Follow every song", "Re-pick the look whenever the song changes", Settings.djFollowsSongs) { Settings.djFollowsSongs = it; save() })
+        p.addView(now)
+
+        // Talk to the DJ
+        val talk = card()
+        talk.addView(cardTitle("Talk to the DJ", "Hold the button and speak, or type"))
+        talk.addView(pillButton(if (listening) "Listening… release when done" else "🎙  Hold to talk", true) {}.apply {
+            setOnTouchListener { v, e ->
+                when (e.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> { startListening(); true }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { voice?.stopListening(); v.performClick(); true }
+                    else -> false
+                }
+            }
+        }, topMargin(4))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0) }
+        val edit = EditText(this).apply {
+            hint = "e.g. make it purple"; textSize = 15f; setSingleLine()
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setTextColor(UiColors.text); setHintTextColor(UiColors.dim)
+            background = rounded(UiColors.surface2, 14)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val send = { val q = edit.text.toString().trim(); if (q.isNotEmpty()) { edit.setText(""); hideKeyboard(); djSay(q) } }
+        edit.setOnEditorActionListener { _, _, _ -> send(); true }
+        row.addView(edit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+        row.addView(pillButton("Send", false) { send() })
+        talk.addView(row)
+        if (djReply.isNotEmpty()) talk.addView(text(djReply, 14f, UiColors.accentB, bold = true).apply { setPadding(0, dp(10), 0, 0) })
+        p.addView(talk)
+
+        // Next song
+        val next = card()
+        next.addView(cardTitle("Next song", "Experimental. Android has no \"add to queue\" for other apps, so the DJ asks your music app to play its pick as the current song ends."))
+        val up = AiDj.upNext
+        next.addView(text(up?.let { "Up next: $it" } ?: "No pick yet. Say \"play …\" or let the on-device AI suggest one.", 14.5f, if (up != null) UiColors.text else UiColors.dim, bold = up != null))
+        if (up != null) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+            r.addView(pillButton("Play now", true) { AiDj.playNow(up); renderDj() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+            r.addView(pillButton("Clear", false) { AiDj.upNext = null; renderDj() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            next.addView(r)
+        }
+        next.addView(toggleRow("Play the DJ's pick when a song ends", "Works best with Spotify and YouTube Music", Settings.djAutoQueue) { Settings.djAutoQueue = it; save() })
+        p.addView(next)
+
+        // On-device AI status
+        val ai = card()
+        ai.addView(cardTitle("On-device AI", "Gemini Nano: runs on the phone, works offline"))
+        ai.addView(text(NanoAi.state.label, 15f, if (NanoAi.state == NanoAi.State.READY) UiColors.good else UiColors.dim, bold = true))
+        when (NanoAi.state) {
+            NanoAi.State.DOWNLOADABLE, NanoAi.State.ERROR -> ai.addView(pillButton("Download the AI model", false) { downloadModel() }, topMargin(10))
+            NanoAi.State.UNAVAILABLE -> ai.addView(text(
+                "This phone doesn't offer Gemini Nano to apps (yet). The DJ still works with its built-in rules.", 13f, UiColors.dim,
+            ).apply { setPadding(0, dp(6), 0, 0) })
+            else -> {}
+        }
+        if (AiDj.log.isNotEmpty()) ai.addView(text(AiDj.log.joinToString("\n"), 12f, UiColors.dim).apply { setPadding(0, dp(12), 0, 0) })
+        p.addView(ai)
+    }
+
+    private fun appName(pkg: String): String = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault("")
+
+    private fun downloadModel() {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+            NanoAi.download { msg -> runOnUiThread { djReply = msg; renderDj() } }
+            djReply = if (NanoAi.state == NanoAi.State.READY) "AI model ready" else "Download didn't finish. Try again on Wi-Fi."
+            renderDj()
+        }
+        djReply = "Starting download…"; renderDj()
+    }
+
+    private fun djSay(q: String) {
+        djReply = "…"; renderDj()
+        AiDj.command(q, this) { msg -> runOnUiThread { djReply = msg; renderDj(); renderLiveDynamic() } }
+    }
+
+    private fun startListening() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), reqPerms + 10); return
+        }
+        val sr = voice ?: run {
+            val r = if (Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
+                android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            else if (android.speech.SpeechRecognizer.isRecognitionAvailable(this)) android.speech.SpeechRecognizer.createSpeechRecognizer(this)
+            else null
+            if (r == null) { djReply = "Speech recognition isn't available on this phone. Type instead."; renderDj(); return }
+            voice = r; r
+        }
+        sr.setRecognitionListener(object : android.speech.RecognitionListener {
+            override fun onReadyForSpeech(b: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(v: Float) {}
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(b: Bundle?) {}
+            override fun onEvent(t: Int, b: Bundle?) {}
+            override fun onError(code: Int) { listening = false; djReply = "Didn't hear anything. Hold the button while you speak."; renderDj() }
+            override fun onResults(b: Bundle?) {
+                listening = false
+                val heard = b?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (heard.isNullOrBlank()) { djReply = "Didn't catch that."; renderDj() } else djSay(heard)
+            }
+        })
+        val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        listening = true; renderDj()
+        runCatching { sr.startListening(intent) }.onFailure { listening = false; djReply = "Couldn't start listening."; renderDj() }
     }
 
     // ---- helpers -----------------------------------------------------------------------------

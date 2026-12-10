@@ -56,9 +56,9 @@ class WindowsLoopbackCapture : AudioCapture {
                 val ok = runOnce(onSamples, onError)
                 if (stopped) break
                 if (!ok) failures++ else failures = 0
-                if (failures > 5) { onError("Windows audio capture keeps failing. Pick another input in Settings."); break }
-                // brief pause before restarting, longer if it died immediately
-                Thread.sleep(if (System.nanoTime() - started < 2_000_000_000L) 1500 else 300)
+                // Never give up: speakers may be plugged in later. Back off to one try every 5 s.
+                val wait = if (failures > 3) 5000L else if (System.nanoTime() - started < 2_000_000_000L) 1500L else 300L
+                try { Thread.sleep(wait) } catch (e: InterruptedException) { break }
             }
         }, "bb-loopback").apply { isDaemon = true; start() }
     }
@@ -66,7 +66,8 @@ class WindowsLoopbackCapture : AudioCapture {
     private fun runOnce(onSamples: (FloatArray, Int, Int) -> Unit, onError: (String) -> Unit): Boolean {
         val exe = extractHelper() ?: run { onError("Audio helper missing from the app"); return false }
         val p = try {
-            ProcessBuilder(exe.absolutePath).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            // The helper's diagnostics go to %APPDATA%\BeatBridge\bin\loopback.log (overwritten each start).
+            ProcessBuilder(exe.absolutePath).redirectError(ProcessBuilder.Redirect.to(logFile)).start()
         } catch (e: Exception) { onError("Couldn't start audio capture: ${e.message}"); return false }
         process = p
         // Keep p.outputStream open: the helper exits when its stdin closes (our crash guard).
@@ -74,7 +75,17 @@ class WindowsLoopbackCapture : AudioCapture {
             val input = DataInputStream(p.inputStream.buffered(16384))
             val header = readLine(input)
             val parts = header.split(' ')
-            if (parts.size < 3 || parts[0] != "BBLOOP") { onError("Unexpected audio helper output"); return false }
+            if (parts.size < 3 || parts[0] != "BBLOOP") {
+                p.waitFor()
+                val log = runCatching { logFile.readText() }.getOrDefault("")
+                onError(
+                    if (log.contains("GetDefaultAudioEndpoint") || log.contains("0x80070490") || log.contains("no usable output"))
+                        "No speakers or headphones found. Plug some in (BeatBridge will notice) or pick another input in Settings."
+                    else "Windows audio capture failed${log.lines().lastOrNull { it.isNotBlank() }?.let { ": ${it.removePrefix("bb-loopback: ")}" } ?: ""}. Retrying…",
+                )
+                return false
+            }
+            onError("Listening to what the PC is playing")
             val rate = parts[2].toInt()
             val bytes = ByteArray(512 * 4)
             val floats = FloatArray(512)
@@ -105,6 +116,8 @@ class WindowsLoopbackCapture : AudioCapture {
         }
     }
 
+    private val logFile by lazy { File(DesktopConfig.dir, "bin/loopback.log").apply { parentFile.mkdirs() } }
+
     /** Copies the helper out of the app's resources (once per version). */
     private fun extractHelper(): File? {
         val res = javaClass.getResourceAsStream("/native/windows-x64/bb-loopback.exe") ?: return null
@@ -120,6 +133,7 @@ class WindowsLoopbackCapture : AudioCapture {
     override fun stop() {
         stopped = true
         process?.destroy()
+        thread?.interrupt()
         thread?.join(1000)
     }
 }

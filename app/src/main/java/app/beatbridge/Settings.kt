@@ -26,11 +26,12 @@ object Settings : ShowConfig() {
     @Volatile var aiDj = false
     @Volatile var djFollowsSongs = true      // retune the show for every new song
     @Volatile var djVoice = false
+    @Volatile var djAutoQueue = false        // ask the music app to play the DJ's pick when a song ends
 
     private const val PREFS = "beatbridge"
 
     override fun toMap(): MutableMap<String, Any?> = super.toMap().apply {
-        put("source", source.name); put("aiDj", aiDj); put("djFollowsSongs", djFollowsSongs); put("djVoice", djVoice)
+        put("source", source.name); put("aiDj", aiDj); put("djFollowsSongs", djFollowsSongs); put("djVoice", djVoice); put("djAutoQueue", djAutoQueue)
     }
 
     override fun applyMap(m: Map<String, Any?>) {
@@ -39,6 +40,7 @@ object Settings : ShowConfig() {
         m["aiDj"]?.let { aiDj = bool(it) }
         m["djFollowsSongs"]?.let { djFollowsSongs = bool(it) }
         m["djVoice"]?.let { djVoice = bool(it) }
+        m["djAutoQueue"]?.let { djAutoQueue = bool(it) }
     }
 
     fun load(ctx: Context) {

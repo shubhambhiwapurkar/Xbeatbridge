@@ -11,8 +11,8 @@ android {
         applicationId = "app.beatbridge"
         minSdk = 29          // Android 10: first version that can capture other apps' audio
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "3.0"
     }
 
     signingConfigs {
@@ -45,5 +45,8 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    // AI DJ: Gemini Nano through ML Kit's Prompt API (on-device; only works on phones with AICore).
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation("junit:junit:4.13.2")
 }
