@@ -1,50 +1,131 @@
-# BeatBridge: phone music → WLED lights
+# BeatBridge: your music → WLED light show
 
-An Android app (Android 10+) that listens to whatever your phone is playing (Spotify, YouTube and so
-on), even when you listen on Bluetooth earphones, and drives WLED with it.
+Music-reactive lights for **WLED**, LedFx-style, with a concert-style **Auto Show** that directs
+the lights for you. Two apps share one show engine:
 
-## Features
+- **Windows app**: lights up every WLED on the network from whatever the PC plays (Spotify,
+  YouTube, games…). It sits in the tray, can start with Windows, and has a phone remote that
+  needs no install.
+- **Android app**: works from whatever the phone plays, even on **Bluetooth earphones**. It also
+  has an experimental **AI DJ**.
 
-- **Auto Show**: runs the lights like a concert lighting operator. It detects breakdowns, build-ups and
-  drops, changes scenes on musical phrases, ramps a strobe through build-ups and cuts hard on the drop.
-  Styles: Concert, Club, Party, Chill.
-- **22 phone-side effects** (Spectrum, Energy, Power, Scroll, Shockwave, Ripples, Strobe, Fire, Meteors,
-  Rain, Lava lamp, Scanner, Starfield, Plasma…) with LedFx-style Mirror, Flip and Speed.
-- **18 gradient palettes** with soft blend, trails, crossfades and gamma correction.
-- **Finds WLED automatically** (mDNS), with tap-to-the-beat Bluetooth delay calibration.
+## Download
 
-## Two light modes
+Every push to `main` builds everything on GitHub Actions and publishes a release.
+**Releases → Latest** always has:
+
+| File | For |
+|---|---|
+| `BeatBridge-x.y.z-setup.exe` | Windows installer (per-user, no admin needed). **Start here.** |
+| `BeatBridge-x.y.z.msi` | The same, as an MSI |
+| `BeatBridge-x.y.z-portable.zip` | No install: unzip, then run `BeatBridge.exe` |
+| `BeatBridge-x.y.z.apk` | Android 10+ |
+
+> The installers aren't code-signed yet. If Windows says **"Windows protected your PC"**, click
+> **More info → Run anyway**. If Windows asks whether BeatBridge may use **private networks**,
+> click **Allow**. The phone remote and WLED discovery need it.
+
+## Windows: 30-second start
+
+1. Install and open BeatBridge.
+2. It finds your WLEDs by itself and the show starts as soon as music plays. That's it.
+3. Optional:
+   - **Lights**: add a WLED by IP, or switch individual lights on and off.
+   - **Phone remote**: scan the QR code with your phone to control the show from the sofa.
+   - **Settings → Start with Windows**: runs quietly in the tray after sign-in.
+
+How it hears the PC: a small bundled helper (`bb-loopback.exe`, source in `desktop/native/`)
+uses Windows' WASAPI loopback, the official way to capture "what you hear". There are no virtual
+cables or drivers, and audio never leaves the PC.
+
+## Android
+
+1. Install the APK and open BeatBridge. It finds your WLED.
+2. Tap **Start the show**. Android asks to "start recording or casting"; that's how it lets an app
+   hear other apps' audio. Only audio is captured, never the screen, and nothing is saved or sent.
+3. Wearing Bluetooth earphones? In **Setup**, tap along to the beat to calibrate the delay.
+
+**Listen to** (Setup):
+
+| Source | Notes |
+|---|---|
+| **Phone audio** (default) | Best quality. Asks permission once per start. |
+| **No-prompt β** | Experimental. Uses Android's old Visualizer API, so there's no prompt. Lower resolution (~20 updates/s); some phones only return silence. |
+| **Microphone** | Hears the room (speakers, not earphones). |
+
+**Battery saver** lowers the analysis rate by about a third and drops the Wi-Fi low-latency lock. The lights stay
+in time; animations are a bit less smooth.
+
+### AI DJ (experimental, DJ tab)
+
+- **Follows your music app:**
+  - Reads the song title, artist and app through Android's *notification access*. Grant it once
+    from the DJ tab.
+  - On Android 13+ with an APK install, first enable *Settings → Apps → BeatBridge → ⋮ → Allow
+    restricted settings*.
+- **Picks the look per song:** show style plus palettes, with an "Up next" suggestion.
+  - Built-in rules (genre words plus measured energy) work on every phone.
+  - Phones with **Gemini Nano** (Pixel 9/10, Galaxy S25/S26 and others with AICore) refine the
+    pick with on-device AI. Nothing goes to the cloud.
+  - Android only lets apps use Nano while the app is on screen, so the DJ asks the AI when you
+    open the app and uses its rules in the background.
+- **Talk to it:** hold the mic button and say, or type:
+  - "more energy", "calm it down", "make it blue", "no strobes"
+  - "meteors", "brighter", "flash", "skip", "play Daft Punk".
+- **Next song:**
+  - Android has **no API to add a song to another app's queue**. Instead the DJ asks your music
+    app to *play-from-search* its pick right as the current song ends.
+  - That works in Spotify, YouTube Music, Poweramp and most players that support Android's
+    media-session search. True queueing in Spotify would need its SDK plus a developer key and a
+    Premium login, which is on the roadmap.
+
+## Light modes
 
 | Mode | What it does | Needs |
 |---|---|---|
-| **WLED's own sound effects (Sound Sync)** | Sends WLED's Audio Reactive sync packets (V2, UDP 11988). All of WLED's ♪/♫ effects react as if a mic were on the board. | ESP32 WLED with Audio Reactive (standard ESP32 builds include it) |
-| **Phone effects, LedFx style (DDP)** | The phone renders the effect and streams pixels over DDP (UDP 4048). | Any WLED, ESP8266 included |
+| **BeatBridge effects (DDP)**, default | BeatBridge renders 22 effects × 18 palettes and streams pixels over DDP (UDP 4048). | Any WLED, ESP8266 included |
+| **WLED's own sound effects (Sound Sync)** | Sends WLED Audio Reactive V2 sync packets (UDP 11988), so WLED's ♪/♫ effects react. Auto Show switches WLED effects too. | ESP32 WLED with Audio Reactive set to **Receive** |
 
-## Setup
-
-1. Install `BeatBridge.apk` (allow "install unknown apps" for your browser or file manager).
-2. Put the phone and WLED on the same Wi-Fi. Enter WLED's IP and tap **Check connection**.
-3. For **Sound Sync**: in WLED open Config → Usermods → Audio Reactive, enable it, and set
-   Sync to **Receive** (port 11988). Save, then pick a ♪/♫ effect in WLED.
-4. Tap **Start light sync**. Android asks to "start recording or casting": choose the
-   **entire screen**. That's how Android lets an app hear other apps' audio. Nothing is recorded,
-   and no audio leaves the phone; only light levels are sent.
-5. Play music. Adjust **Bluetooth delay** until flashes land on the kick drum (typically 150–300 ms).
+**Auto Show** styles: Concert (build-ups, drops, strobes), Club (fast cuts), Party (colourful, no
+strobe) and Chill (slow fades). It tracks intro / groove / peak / breakdown / build / drop and
+changes scenes on musical phrases.
 
 ## Troubleshooting
 
-- **Meter moves but lights don't (Sound Sync):** untick multicast so packets go straight to the IP,
-  and check that Audio Reactive's Sync mode is Receive.
-- **Meter flat while music plays:** that app blocks audio capture. Try another player or Microphone mode.
-- **Lights flash before the sound:** raise Bluetooth delay. Flashes after the sound: lower it.
+- **Windows, "No speakers or headphones found":** capture follows the default output device.
+  Plug some in and BeatBridge picks them up within seconds. Helper log:
+  `%APPDATA%\BeatBridge\bin\loopback.log`.
+- **Phone can't open the PC remote:**
+  - Use the same Wi-Fi, not a guest network.
+  - Set the Windows network to *Private*.
+  - Allow BeatBridge in the firewall prompt.
+- **Lights flash before the sound:** raise *Delay*. Flashes after the sound: lower it.
+- **Sound Sync: the meter moves but the lights don't:** turn off multicast and check that Audio
+  Reactive's Sync mode is Receive.
 
-## Build
+## Project layout
+
+| Path | What |
+|---|---|
+| `core/` | Shared Kotlin/JVM show engine: audio analysis (FFT, GEQ bands, beats), 22 effects, palettes, Auto Show director, AI DJ rules, WLED protocols (DDP, Audio Reactive sync, JSON API), plus tests |
+| `app/` | Android app (no AndroidX UI; ML Kit only for the AI DJ) |
+| `desktop/` | Windows app (Compose Multiplatform), web remote (`src/main/resources/web/index.html`), WASAPI helper (`native/`) |
+| `.github/workflows/build.yml` | CI: tests, APK, MSI/EXE/portable zip, a smoke test on Windows, and the release |
+
+## Build locally
 
 ```
-# needs JDK 17+ and the Android SDK (platform 35); set sdk.dir in local.properties
-./gradlew testDebugUnitTest assembleRelease
-# → app/build/outputs/apk/release/app-release.apk
+./gradlew :core:test :app:assembleRelease       # Android (needs the Android SDK: sdk.dir in local.properties)
+./gradlew :desktop:run                          # run the desktop app
+./gradlew :desktop:packageExe :desktop:packageMsi   # Windows installers (on Windows)
 ```
 
-`app/sideload.keystore` (password `beatbridge`) is a throwaway signing key, so rebuilt APKs install
-over earlier ones. It is not meant for publishing to a store.
+`app/sideload.keystore` (password `beatbridge`) is a throwaway key, so new APKs install over old
+ones. It is not for app stores.
+
+## Roadmap
+
+- AI DJ on Windows: read Windows' media sessions; run a local model through ONNX/DirectML
+- More outputs: sACN/E1.31, Art-Net, Philips Hue Entertainment, Govee LAN, OpenRGB
+- macOS (Core Audio process taps) and Linux (PipeWire monitor) capture
+- 2D matrix effects, segment mapping across several WLEDs, and beat-synced presets

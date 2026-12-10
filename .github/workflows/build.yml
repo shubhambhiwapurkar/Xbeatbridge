@@ -13,6 +13,11 @@ on:
 permissions:
   contents: write
 
+# A newer push supersedes a running build.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   VERSION: 3.0.${{ github.run_number }}
 
@@ -60,6 +65,26 @@ jobs:
           if (-not $ok) { Write-Warning "App did not answer on :8787 (not failing the build)" }
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: out/* }
+
+  # Real audio check: a virtual sound card (Scream, via LABSN/sound-ci-helpers), a test tone,
+  # then bb-loopback.exe alone and the packaged app must both hear it. Informational: it
+  # never blocks the release (virtual audio on hosted runners can be flaky).
+  windows-audio:
+    needs: windows
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: windows, path: dist }
+      - uses: LABSN/sound-ci-helpers@v1
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Capture test
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-ChildItem dist/*-portable.zip).FullName -DestinationPath app
+          python desktop/native/ci_audio_test.py desktop/src/main/resources/native/windows-x64/bb-loopback.exe app/BeatBridge/BeatBridge.exe
 
   release:
     needs: [android, windows]
