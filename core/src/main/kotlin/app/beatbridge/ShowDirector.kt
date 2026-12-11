@@ -416,9 +416,11 @@ class ShowDirector(seed: Long = System.nanoTime()) {
             ShowStyle.CHILL -> if (Trait.FLOW in t) 1f else 0f
             ShowStyle.CONCERT -> if (Trait.HITS in t || Trait.KICK in t) 0.5f else 0f
         }
+        // The DJ's picks are a nudge, not a cage: a modest bonus, and they wear out like any
+        // other effect, so the show keeps moving through the whole library.
         val dj = preferredEffects.any { it.equals(e.name, true) }
-        if (dj) s += 6f
-        if (e in recent) s *= if (dj) 0.6f else 0.15f
+        if (dj) s += 1.5f
+        if (e in recent) s *= 0.15f
         return max(s, 0.05f)
     }
 
@@ -464,7 +466,7 @@ class ShowDirector(seed: Long = System.nanoTime()) {
     private fun palettePool(hot: Boolean): List<String> {
         val dj = preferredPalettes.filter { n -> Palettes.all.any { it.name == n } }
         return when {
-            dj.isNotEmpty() && rnd.nextFloat() < (if (hot) 0.5f else 0.8f) -> dj
+            dj.isNotEmpty() && rnd.nextFloat() < (if (hot) 0.3f else 0.45f) -> dj
             hot -> style.dropPalettes
             else -> style.palettes
         }

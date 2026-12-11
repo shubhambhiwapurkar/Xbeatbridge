@@ -839,6 +839,13 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
             for (n in d.palettes.take(4)) bars.addView(PaletteBar(this, Palettes.byName(n)), LinearLayout.LayoutParams(0, dp(10), 1f).apply { rightMargin = dp(6) })
             now.addView(bars)
         }
+        // Live DJ: what it re-picked for the current part of the song
+        AiDj.live?.let { l ->
+            val fx = l.effects.take(3).map { n -> Effect.entries.firstOrNull { it.name.equals(n, true) }?.label ?: n }
+            now.addView(text("Live · ${AiDj.liveSection?.label ?: "—"}: ${l.palettes.joinToString(" / ")} · ${fx.joinToString(" + ")}",
+                13.5f, UiColors.accentB).apply { setPadding(0, dp(10), 0, 0) })
+            now.addView(text((if (l.fromAi) "On-device AI: " else "Rules: ") + l.reason, 12.5f, UiColors.dim))
+        }
         if (t != null) now.addView(pillButton("Re-pick for this song", false) { AiDj.retune() }, topMargin(12))
         now.addView(toggleRow("Follow every song", "Re-pick the look whenever the song changes", Settings.djFollowsSongs) { Settings.djFollowsSongs = it; save() })
         p.addView(now)

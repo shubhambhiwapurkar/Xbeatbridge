@@ -97,7 +97,9 @@ object DjBrain {
             }
             // Effects follow the style the audio settled on, so a pounding "piano" track doesn't get lava lamps.
             val fx = if (style == rule.style) rule.effects else effectsFor(style)
-            return DjDecision(style, rule.palettes, rule.why, effects = fx.map { it.name })
+            // A wider pool (up to 6 effects) so the live DJ has room to move during the song.
+            val pool = (fx + effectsFor(style)).distinct().take(6)
+            return DjDecision(style, rule.palettes, rule.why, effects = pool.map { it.name })
         }
         return when {
             energy > 0.7f -> DjDecision(ShowStyle.CONCERT, listOf("Neon", "Party", "Cyberpunk"), "high-energy song", effects = festivalFx.map { it.name })
@@ -127,29 +129,142 @@ object DjBrain {
         append("Palettes: ${Palettes.all.joinToString { it.name }}.\n")
         append("Effects: ${Effect.entries.joinToString { it.name.lowercase() }}.\n")
         if (previous.isNotEmpty()) append("Recently played: ${previous.takeLast(5).joinToString("; ")}.\n")
-        append("Reply with JSON only: {\"style\":\"...\",\"palettes\":[\"...\",\"...\"],\"effects\":[\"...\",\"...\",\"...\"],\"reason\":\"max 8 words\",\"next\":[\"Artist - Title\",\"Artist - Title\"]}")
+        append("Pick 3-4 palettes and 4-6 effects. ")
+        append("Reply with JSON only: {\"style\":\"...\",\"palettes\":[\"...\",\"...\",\"...\"],\"effects\":[\"...\",\"...\",\"...\",\"...\"],\"reason\":\"max 8 words\",\"next\":[\"Artist - Title\",\"Artist - Title\"]}")
     }
 
     /** Parses the model's JSON reply; tolerant of code fences and chatter around it. Null if unusable. */
-    fun parseAnswer(text: String): DjDecision? {
+    fun parseAnswer(text: String, defaultStyle: ShowStyle? = null): DjDecision? {
         val start = text.indexOf('{'); val end = text.lastIndexOf('}')
         if (start < 0 || end <= start) return null
         val m = runCatching { MiniJson.parse(text.substring(start, end + 1)) as? Map<*, *> }.getOrNull() ?: return null
-        val style = ShowStyle.entries.firstOrNull { it.name.equals(m["style"]?.toString()?.trim(), true) } ?: return null
+        val style = ShowStyle.entries.firstOrNull { it.name.equals(m["style"]?.toString()?.trim(), true) } ?: defaultStyle ?: return null
         val pals = (m["palettes"] as? List<*>).orEmpty().mapNotNull { n ->
             Palettes.all.firstOrNull { it.name.equals(n?.toString()?.trim(), true) }?.name
-        }.distinct()
+        }.distinct().take(4)
         val next = (m["next"] as? List<*>).orEmpty().mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.length in 3..80 } }.take(3)
         val fx = (m["effects"] as? List<*>).orEmpty().mapNotNull { n ->
             val q = n?.toString()?.trim().orEmpty().replace(' ', '_')
             Effect.entries.firstOrNull { it.name.equals(q, true) || it.label.replace(' ', '_').equals(q, true) }?.name
-        }.distinct().take(5)
+        }.distinct().take(6)
         val reason = m["reason"]?.toString()?.take(60).orEmpty().ifBlank { "picked by on-device AI" }
         return DjDecision(style, pals.ifEmpty { forTrackPalettes(style) }, reason, next, fromAi = true,
             effects = fx.ifEmpty { effectsFor(style).map { it.name } })
     }
 
     private fun forTrackPalettes(style: ShowStyle) = style.palettes.take(3)
+
+    // ---- the live DJ: re-picks for every part of the song -------------------------------------
+
+    /** Palettes that sit close together (hue family), so a section change keeps the song's identity. */
+    private val family: Map<String, List<String>> = mapOf(
+        "Rainbow" to listOf("Party", "Candy", "Vaporwave"),
+        "Sunset" to listOf("Gold", "Fire", "Candy", "Lava"),
+        "Ocean" to listOf("Deep sea", "Ice", "Aurora"),
+        "Neon" to listOf("Cyberpunk", "Vaporwave", "Toxic"),
+        "Fire" to listOf("Lava", "Blood moon", "Sunset", "Gold"),
+        "Aurora" to listOf("Ocean", "Forest", "Vaporwave", "Deep sea"),
+        "Cyberpunk" to listOf("Neon", "Vaporwave", "Deep sea"),
+        "Vaporwave" to listOf("Candy", "Cyberpunk", "Aurora"),
+        "Forest" to listOf("Aurora", "Toxic", "Ocean"),
+        "Lava" to listOf("Fire", "Blood moon", "Sunset"),
+        "Ice" to listOf("Ocean", "Deep sea", "Warm white"),
+        "Party" to listOf("Rainbow", "Candy", "Neon"),
+        "Candy" to listOf("Vaporwave", "Party", "Sunset"),
+        "Gold" to listOf("Sunset", "Warm white", "Fire"),
+        "Blood moon" to listOf("Fire", "Lava", "Cyberpunk"),
+        "Toxic" to listOf("Forest", "Neon", "Ice"),
+        "Deep sea" to listOf("Ocean", "Cyberpunk", "Aurora"),
+        "Warm white" to listOf("Gold", "Sunset", "Ice"),
+    )
+    private val calmPalettes = setOf("Ocean", "Deep sea", "Ice", "Aurora", "Forest", "Warm white", "Vaporwave", "Lava")
+    private val brightPalettes = setOf("Ice", "Neon", "Toxic", "Gold", "Candy", "Rainbow", "Cyberpunk", "Warm white")
+    private val hotPalettes = setOf("Fire", "Blood moon", "Neon", "Party", "Toxic", "Cyberpunk", "Lava", "Rainbow", "Sunset")
+
+    /** The traits that suit each part of a song. */
+    private fun sectionTraits(section: Section): Set<Trait> = when (section) {
+        Section.BREAKDOWN, Section.INTRO -> setOf(Trait.FLOW, Trait.MELODY)
+        Section.BUILD -> setOf(Trait.GRID, Trait.SNARE)
+        Section.DROP, Section.PEAK -> setOf(Trait.KICK, Trait.BASS, Trait.HITS)
+        Section.GROOVE -> emptySet()
+    }
+
+    /**
+     * Varies the song's look for the part of the song that is playing now, like a lighting DJ
+     * riding the faders: breakdowns go cool and flowing, build-ups brighten and lock to the grid,
+     * drops and peaks get the hottest colours of the song's family and punchy effects, grooves
+     * mix the song's own set with fresh picks. At least one palette always comes from the song's
+     * family so the song keeps its identity. [turn] rotates the picks so the same section type
+     * doesn't get the same subset twice in a row (pass a counter that grows with each call).
+     */
+    fun forSection(base: DjDecision, section: Section, energy: Float, bpm: Float = 0f, turn: Int = 0): DjDecision {
+        val rnd = java.util.Random(31L * turn + section.ordinal * 7L + base.palettes.hashCode())
+        val known = base.palettes.filter { n -> Palettes.all.any { it.name == n } }
+        val songFamily = (known + known.flatMap { family[it].orEmpty() }).distinct()
+
+        val mood: Set<String>? = when (section) {
+            Section.BREAKDOWN, Section.INTRO -> calmPalettes
+            Section.BUILD -> brightPalettes
+            Section.DROP, Section.PEAK -> hotPalettes
+            Section.GROOVE -> null
+        }
+        val pals = ArrayList<String>()
+        if (mood == null) {
+            // Groove: the song's own palettes plus one fresh neighbour.
+            pals += known.shuffled(rnd).take(2)
+            songFamily.filter { it !in known }.shuffled(rnd).firstOrNull()?.let { pals += it }
+        } else {
+            pals += songFamily.filter { it in mood }.shuffled(rnd).take(2)
+            if (pals.isEmpty()) pals += mood.shuffled(rnd).take(2)
+            // Identity: keep one palette from the song's family.
+            if (pals.none { it in songFamily }) songFamily.shuffled(rnd).firstOrNull()?.let { pals += it }
+            mood.filter { it !in pals }.shuffled(rnd).firstOrNull()?.let { if (pals.size < 3) pals += it }
+        }
+        if (pals.isEmpty()) pals += base.palettes.ifEmpty { listOf("Party") }
+
+        // Style escalates when the music clearly disagrees with the song's base style.
+        val style = when {
+            base.style == ShowStyle.CHILL && (section == Section.DROP || section == Section.PEAK) && energy > 0.6f -> ShowStyle.PARTY
+            base.style == ShowStyle.CHILL && section == Section.BUILD && energy > 0.7f -> ShowStyle.PARTY
+            else -> base.style
+        }
+
+        val baseFx = base.effects.mapNotNull { n -> Effect.entries.firstOrNull { it.name.equals(n, true) } }
+        val want = sectionTraits(section)
+        val calmOnly = style == ShowStyle.CHILL
+        fun ok(e: Effect) = !(calmOnly && (Trait.FLASHY in e.traits || e.energy == Energy.PEAK))
+        val fx = ArrayList<Effect>()
+        if (want.isEmpty()) {
+            fx += baseFx.filter { ok(it) }.shuffled(rnd).take(3)
+        } else {
+            fx += baseFx.filter { ok(it) && it.traits.any { t -> t in want } }.shuffled(rnd).take(2)
+            if (section == Section.BREAKDOWN || section == Section.INTRO) fx.removeAll { Trait.FLASHY in it.traits }
+        }
+        val fresh = Effect.entries.filter { e ->
+            e !in fx && ok(e) && (want.isEmpty() || e.traits.any { it in want }) &&
+                !((section == Section.BREAKDOWN || section == Section.INTRO) && (Trait.FLASHY in e.traits || e.energy == Energy.PEAK))
+        }.shuffled(rnd)
+        fx += fresh.take((5 - fx.size).coerceAtLeast(2))
+        val tempo = if (bpm > 0f) ", ${bpm.toInt()} BPM" else ""
+        return DjDecision(style, pals.distinct().take(4), "${section.label}$tempo", base.nextSongs, fromAi = false,
+            effects = fx.distinct().take(6).map { it.name })
+    }
+
+    /**
+     * A short question for the on-device model during the song: what should the lights do for the
+     * part that is starting now? ~200 tokens, so even the small backup model answers in seconds.
+     */
+    fun livePrompt(track: Track, section: Section, energy: Float, bpm: Float, recentLooks: List<String> = emptyList()): String = buildString {
+        append("Live LED light DJ. Song \"${track.title.take(60)}\"")
+        if (track.artist.isNotBlank()) append(" by ${track.artist.take(40)}")
+        append(". Now: ${section.label}, energy ${"%.1f".format(java.util.Locale.US, energy)}")
+        if (bpm > 0f) append(", ${bpm.toInt()} BPM")
+        append(".\n")
+        if (recentLooks.isNotEmpty()) append("Just used: ${recentLooks.takeLast(2).joinToString("; ").take(120)}. Change it up.\n")
+        append("Palettes: ${Palettes.all.joinToString(",") { it.name }}.\n")
+        append("Effects: ${Effect.entries.joinToString(",") { it.name.lowercase() }}.\n")
+        append("JSON only: {\"palettes\":[2-3 names],\"effects\":[3-5 names],\"reason\":\"max 6 words\"}")
+    }
 
     private val colourWords = mapOf(
         "red" to listOf("Blood moon", "Fire"), "orange" to listOf("Fire", "Sunset"), "yellow" to listOf("Gold"),

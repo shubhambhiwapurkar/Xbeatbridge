@@ -112,6 +112,23 @@ class DirectorTest {
         d.preferredEffects = listOf("FIREWORKS", "AURORA")
         var hits = 0
         repeat(40) { val c = d.forceNext(); if (c.look.main.name in d.preferredEffects) hits++ }
-        assertTrue("dj effects picked $hits/40", hits >= 12)
+        // Same seed without a DJ: how often these two come up on their own.
+        val plain = ShowDirector(4)
+        var alone = 0
+        repeat(40) { if (plain.forceNext().look.main.name in d.preferredEffects) alone++ }
+        assertTrue("dj effects picked $hits/40 vs $alone/40 without the DJ", hits > alone && hits >= 4 && hits <= 20)
+    }
+
+    @Test fun djEffectsAreANudgeNotACage() {
+        // The live DJ hands Auto Show a few effects for the song; the show must still move around.
+        val dj = listOf("FIREWORKS", "COMETS", "STROBE_CHASE", "AURORA")
+        val r = run { preferredEffects = dj }
+        val scenes = r.changes.filter { !it.second.variation }.map { it.second.look.main }
+        val used = r.changes.map { it.second.look.main }.toSet()
+        val djShare = scenes.count { it.name in dj }.toFloat() / scenes.size
+        println("main effects with a DJ pool (${used.size}): ${used.joinToString { it.label }}; dj share ${"%.2f".format(djShare)} of ${scenes.size}")
+        assertTrue("distinct main effects: ${used.size}", used.size >= 8)
+        assertTrue("dj share $djShare", djShare < 0.5f)
+        assertTrue("dj effects still show up", scenes.any { it.name in dj })
     }
 }
