@@ -99,12 +99,14 @@ class ShowRunner(
                 e.chop = director.chop
                 e.chopRate = director.chopRate
                 e.dim = director.dim
+                e.wash = director.wash
             } else {
                 e.setLook(manualLook!!, 0.6f)
                 e.accent = Accent.NONE
                 e.strobe = 0f
                 e.chop = 0f
                 e.dim = 1f
+                e.wash = 0f
                 e.speed = cfg.speedMultiplier()
             }
             if (flashRequested) e.flash(1f)

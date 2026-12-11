@@ -116,7 +116,7 @@ object RemoteServer {
             "running" to DesktopShow.running.value,
             "scene" to (l?.scene ?: ""),
             "section" to (DesktopShow.runner?.director?.section?.label ?: ""),
-            "version" to "3.0",
+            "version" to "3.1",
             "status" to DesktopShow.status.value,
             "config" to DesktopConfig.toMap(),
             "devices" to DesktopConfig.devicesToList(),

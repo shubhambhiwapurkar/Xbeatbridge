@@ -110,7 +110,7 @@ object DesktopDj {
 
     fun setEnabled(on: Boolean) {
         DesktopConfig.aiDj = on
-        if (on) { DesktopConfig.autoShow = true; retune() } else { DesktopConfig.djPalettes = emptyList(); decision.value = null }
+        if (on) { DesktopConfig.autoShow = true; retune() } else { DesktopConfig.djPalettes = emptyList(); DesktopConfig.djEffects = emptyList(); decision.value = null }
         DesktopConfig.save(); RemoteServer.changes.value++
     }
 
@@ -118,6 +118,7 @@ object DesktopDj {
         decision.value = d
         DesktopConfig.showStyle = d.style
         DesktopConfig.djPalettes = d.palettes
+        DesktopConfig.djEffects = d.effects
         if (!DesktopConfig.autoShow) d.palettes.firstOrNull()?.let { DesktopConfig.palette = Palettes.byName(it) }
         DesktopShow.runner?.requestNextScene()
         DesktopConfig.save(); RemoteServer.changes.value++

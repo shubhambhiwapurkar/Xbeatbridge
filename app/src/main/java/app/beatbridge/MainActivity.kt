@@ -794,7 +794,7 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         val main = card()
         main.addView(toggleRow("AI DJ", "Reads what's playing and picks the show style and colours for every song", Settings.aiDj) {
             Settings.aiDj = it; save()
-            if (it) { Settings.autoShow = true; AiDj.start(this) } else { AiDj.stop(); Settings.djPalettes = emptyList() }
+            if (it) { Settings.autoShow = true; AiDj.start(this) } else { AiDj.stop(); Settings.djPalettes = emptyList(); Settings.djEffects = emptyList() }
             renderDj(); renderLiveDynamic()
         })
         p.addView(main)

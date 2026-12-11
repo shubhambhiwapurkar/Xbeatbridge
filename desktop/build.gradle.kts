@@ -44,7 +44,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Dmg)
             packageName = "BeatBridge"
-            packageVersion = System.getenv("VERSION") ?: "3.0.0"   // CI sets 3.0.<run> so installers upgrade in place
+            packageVersion = System.getenv("VERSION") ?: "3.1.0"   // CI sets 3.1.<run> so installers upgrade in place
             description = "Music-reactive light shows for WLED"
             vendor = "BeatBridge"
             // jdk.httpserver: the phone remote; java.naming/logging: mDNS discovery

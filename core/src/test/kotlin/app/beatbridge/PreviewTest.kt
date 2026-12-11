@@ -18,6 +18,7 @@ class PreviewTest {
         director.allowZones = true
         val eng = LightEngine(300)
         eng.mirror = false
+        eng.blur = 0.3f; eng.trails = 0.4f          // the app's defaults
         val rows = ArrayList<IntArray>()
         val marks = HashSet<Int>()
         var lastT = 0f
@@ -39,7 +40,7 @@ class PreviewTest {
                 marks += rows.size
             }
             eng.strobe = director.strobe; eng.strobeHz = director.strobeHz
-            eng.speed = director.speed; eng.chop = director.chop; eng.chopRate = director.chopRate; eng.dim = director.dim
+            eng.speed = director.speed; eng.chop = director.chop; eng.chopRate = director.chopRate; eng.dim = director.dim; eng.wash = director.wash
             val out = eng.render(f, dt)
             if (t >= nextFrameT) {
                 nextFrameT += 0.02f
@@ -76,6 +77,10 @@ class PreviewTest {
     @Test fun houseShow() {
         stats("house_auto", render("house_auto", Synth.house(128f, 40f).first, false))
         stats("house_zones", render("house_zones", Synth.house(128f, 40f).first, true))
+    }
+
+    @Test fun fullSongShow() {
+        stats("song_auto", render("song_auto", Synth.song().first, false))
     }
 
     @Test fun rockShow() {

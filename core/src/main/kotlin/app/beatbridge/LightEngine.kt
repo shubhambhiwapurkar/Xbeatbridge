@@ -40,6 +40,15 @@ class LightEngine(pixelCount: Int = 60) {
     var chopRate = 2f
     /** Master level target 0..1, smoothed (~0.15 s). */
     var dim = 1f
+    /**
+     * Colour wash under the effect, 0..1 (Auto Show sets it per section): like a stage's wash
+     * lights, it keeps the room coloured between hits. Pixels only rise to the wash level, so
+     * bright effects are untouched; kick pump and chop still act on it.
+     */
+    var wash = 0f
+    private var washNow = 0f
+    private var washDrift = 0f
+    private val washTmp = FloatArray(3)
 
     val ctx = FxContext()
     var look: Look = Look.single(Effect.SPECTRUM, Palettes.all[0])
@@ -125,7 +134,15 @@ class LightEngine(pixelCount: Int = 60) {
             }
         }
 
-        // Drum accents and Auto Show overlays on the virtual strip.
+        // Wash, then drum accents and Auto Show overlays on the virtual strip.
+        washNow += (wash.coerceIn(0f, 1f) - washNow) * min(1f, dt / 0.5f)
+        washDrift += dt * 0.02f
+        if (washNow > 0.005f) {
+            for (i in 0 until m) {
+                palette.sample(i.toFloat() / max(1, m - 1) * 0.5f + washDrift + paletteShift, washNow, washTmp, 0)
+                for (c in 0..2) if (bufA[i * 3 + c] < washTmp[c]) bufA[i * 3 + c] = washTmp[c]
+            }
+        }
         accents(f, dt, m)
         chopAndBurst(f, dt, m)
 

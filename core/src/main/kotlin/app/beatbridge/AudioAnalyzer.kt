@@ -316,6 +316,7 @@ private class OnsetChannel(private val k: Float, private val minGapNanos: Long, 
     private var filled = 0
     private var last = Long.MIN_VALUE / 2
     private var peak = 1e-6f
+    private var longPeak = 1e-6f
     private var prev = 0f
 
     fun feed(flux: Float, t: Long, open: Boolean): Float {
@@ -327,7 +328,11 @@ private class OnsetChannel(private val k: Float, private val minGapNanos: Long, 
         val sd = sqrt(sq / hist.size)
         hist[pos] = flux; pos = (pos + 1) % hist.size
         if (filled < hist.size) filled++
-        peak = max(peak * 0.998f, flux)
+        // The reference decays so quieter songs still register, but never below a third of the
+        // loudest hit of the last few minutes: after a drum has been absent for a while, leakage
+        // from other drums must not suddenly count as hits.
+        longPeak = max(longPeak * 0.99995f, flux)
+        peak = max(max(peak * 0.998f, flux), longPeak * 0.33f)
         val hit = open && filled == hist.size && flux > mean + k * sd && flux >= prev &&
             flux > peak * minRel && t - last > minGapNanos
         prev = flux

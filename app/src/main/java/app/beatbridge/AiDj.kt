@@ -91,7 +91,7 @@ object AiDj : NowPlaying.Listener {
         apply(DjBrain.forTrack(t, energy))
         // Gemini Nano only answers while the app is on screen; the backup model answers any time.
         if (askAi && DjAi.ready) scope.launch {
-            val reply = DjAi.ask(DjBrain.prompt(t, energy, history.dropLast(1)))
+            val reply = DjAi.ask(DjBrain.prompt(t, energy, history.dropLast(1), bpm = AudioService.runner?.bpm ?: 0f))
             val d = reply?.let { DjBrain.parseAnswer(it) }
             if (d != null && NowPlaying.track == t) {
                 apply(d)
@@ -104,6 +104,7 @@ object AiDj : NowPlaying.Listener {
         decision = d
         Settings.showStyle = d.style
         Settings.djPalettes = d.palettes
+        Settings.djEffects = d.effects
         if (!Settings.autoShow) d.palettes.firstOrNull()?.let { Settings.palette = Palettes.byName(it) }
         AudioService.runner?.requestNextScene()
         note("${if (d.fromAi) "AI" else "Rules"}: ${d.style.label}, ${d.palettes.joinToString(" / ")} (${d.reason})")

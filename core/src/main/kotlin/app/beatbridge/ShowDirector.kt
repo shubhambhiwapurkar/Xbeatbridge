@@ -92,6 +92,8 @@ class ShowDirector(seed: Long = System.nanoTime()) {
     var chopRate = 2f; private set
     /** 0..1 master level the lights should fade to (1 = normal, ~0.05 = blackout before a drop). */
     var dim = 1f; private set
+    /** Colour wash level for the light engine (see [LightEngine.wash]). */
+    var wash = 0.3f; private set
     /** Effects the AI DJ prefers for this song (Effect names); favoured when picking scenes. */
     var preferredEffects: List<String> = emptyList()
     /** Whether Auto Show may split the strip into zones. */
@@ -289,6 +291,15 @@ class ShowDirector(seed: Long = System.nanoTime()) {
         }
         dim = if (section == Section.DROP) 1f else dim + (dimTarget - dim) * (1 - exp(-dt / 0.06f))
         if (gap) { strobe = 0f; chop = 0f }
+        // Wash under the effects: quiet in breakdowns, rising through the build, full on drops.
+        wash = when (section) {
+            Section.INTRO -> 0.25f
+            Section.BREAKDOWN -> 0.3f
+            Section.BUILD -> 0.25f + 0.2f * p
+            Section.DROP -> 0.45f
+            Section.PEAK -> 0.4f
+            Section.GROOVE -> 0.35f
+        } * if (style == ShowStyle.CLUB) 0.7f else 1f       // club shows keep more contrast
         return change
     }
 
@@ -390,6 +401,10 @@ class ShowDirector(seed: Long = System.nanoTime()) {
         if (Trait.MELODY in t) s += 1.2f * melodic
         if (Trait.FLOW in t) s += if (energy == Energy.PEAK) -0.5f else 1.0f * melodic
         if (Trait.GRID in t && tempoLocked) s += 0.8f
+        // Keep the room lit: effects that fill the strip make a better main act, "hits"
+        // effects (mostly dark with flashes) work best as the second zone or layer.
+        if (Trait.FILL in t) s += when (energy) { Energy.PEAK -> 1.2f; Energy.GROOVE -> 0.8f; Energy.CALM -> 0.4f }
+        else if (Trait.HITS in t && energy != Energy.PEAK) s -= 0.3f
         s += when {
             e.energy == energy -> 2f
             (e.energy == Energy.GROOVE) != (energy == Energy.GROOVE) -> 0.5f   // neighbouring energy
@@ -474,7 +489,10 @@ class ShowDirector(seed: Long = System.nanoTime()) {
         val current = look?.main
         var pool = Effect.entries.filter { it !in banned && it != current }
         if (pool.isEmpty()) pool = Effect.entries.filter { it != current }
-        val main = choose(pool, energy, 6)
+        // On a drop the main act is always a full-strip effect, so the drop is a wall of light
+        // (with a "hits" effect layered or zoned around it) rather than flashes on black.
+        val mainPool = if (burst) pool.filter { Trait.FILL in it.traits }.ifEmpty { pool } else pool
+        val main = choose(mainPool, energy, 6)
 
         val sec = if (reason == "Show starts") Section.INTRO else section
         val layout = pickLayout(sec)
