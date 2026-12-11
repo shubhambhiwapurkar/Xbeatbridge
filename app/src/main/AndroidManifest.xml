@@ -50,6 +50,12 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- The backup AI model runs in its own process so a crash in the native engine can't take the app down. -->
+        <service
+            android:name=".LlmService"
+            android:exported="false"
+            android:process=":ai" />
+
         <service
             android:name=".AudioService"
             android:exported="false"

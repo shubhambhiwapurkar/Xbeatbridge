@@ -977,8 +977,10 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         when (st) {
             LocalAi.State.DOWNLOADING -> b2Btn("Cancel", false) { LocalAi.cancel() }
             LocalAi.State.NOT_DOWNLOADED, LocalAi.State.ERROR ->
-                if (LocalAi.state == LocalAi.State.ERROR && LocalAi.partialMb(this) == 0 && java.io.File(filesDir, "models").listFiles()?.any { it.name == LocalAi.model.file } == true)
-                    b2Btn("Delete and re-download", false) { LocalAi.delete(this) }
+                if (LocalAi.state == LocalAi.State.ERROR && LocalAi.partialMb(this) == 0 && java.io.File(filesDir, "models").listFiles()?.any { it.name == LocalAi.model.file } == true) {
+                    b2Btn("Try again", true) { LocalAi.retry(this); renderDj() }
+                    b2Btn("Delete model", false) { LocalAi.delete(this) }
+                }
                 else b2Btn("Download (${if (LocalAi.model.mb >= 1000) "%.1f GB".format(LocalAi.model.mb / 1000f) else "${LocalAi.model.mb} MB"})", true) { startLocalDownload() }
             else -> {}
         }

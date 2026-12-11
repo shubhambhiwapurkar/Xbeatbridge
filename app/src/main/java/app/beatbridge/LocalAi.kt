@@ -3,22 +3,30 @@ package app.beatbridge
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import com.google.mediapipe.tasks.genai.llminference.LlmInference
-import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
-import com.google.mediapipe.tasks.genai.llminference.PromptTemplates
-import kotlinx.coroutines.asCoroutineDispatcher
+import android.content.ComponentName
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Message
+import android.os.Messenger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.Executors
 
 /**
  * Backup on-device AI for phones where Google doesn't offer Gemini Nano to apps (e.g. some
  * Galaxy S24s). Downloads a small open model once (Qwen 2.5, Apache 2.0, from Hugging Face) and
  * runs it on the phone with Google's MediaPipe LLM Inference. After the download it works offline,
  * nothing leaves the phone, and, unlike Gemini Nano, it also works while the app is in the background.
+ *
+ * The model runs in a separate process ([LlmService]) so a crash in the native engine can't
+ * take the app down.
  *
  * Only 64-bit ARM phones (every phone from the last ~8 years) get the native library; anywhere
  * else loading fails cleanly and the DJ keeps using its rules.
@@ -55,10 +63,6 @@ object LocalAi {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    /** One thread owns the model: loading and every generation run here, one at a time. */
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "bb-local-ai").apply { isDaemon = true } }
-    private val workerDispatcher = worker.asCoroutineDispatcher()
-    private var engine: LlmInference? = null
     private var appCtx: Context? = null
     private var initialised = false
     @Volatile private var cancel = false
@@ -94,7 +98,7 @@ object LocalAi {
     /** Switches between the small and large model (the other one's file is kept unless deleted). */
     fun select(ctx: Context, m: Model) {
         if (m == model || state == State.DOWNLOADING) return
-        worker.execute { runCatching { engine?.close() }; engine = null }
+        unbind()
         model = m
         prefs(ctx).edit().putString("model", m.name).apply()
         state = State.NOT_DOWNLOADED
@@ -106,12 +110,13 @@ object LocalAi {
     fun delete(ctx: Context) {
         if (state == State.DOWNLOADING) cancel()
         val m = model
-        worker.execute {
-            runCatching { engine?.close() }; engine = null
+        unbind()
+        Thread {
             fileFor(ctx, m).delete(); partFor(ctx, m).delete()
+            dir(ctx).listFiles()?.filter { it.name.startsWith(m.file) && it.name != m.file }?.forEach { it.delete() }   // engine caches
             state = State.NOT_DOWNLOADED; progress = 0f; message = ""
             changed()
-        }
+        }.start()
     }
 
     fun cancel() { cancel = true; downloadThread?.interrupt() }
@@ -203,77 +208,123 @@ object LocalAi {
         if (!part.renameTo(fileFor(ctx, m))) throw IllegalStateException("Couldn't save the model file")
     }
 
-    /** Loads the model on the worker thread. GPU first, CPU if that fails (and never GPU again if it ever crashed). */
-    private fun ensureLoaded(): LlmInference? {
-        engine?.let { return it }
-        val ctx = appCtx ?: return null
-        val file = fileFor(ctx, model)
-        if (!file.exists()) return null
-        state = State.LOADING; changed()
-        val p = prefs(ctx)
-        // "trying" left over means the app died while starting the GPU backend last time.
-        val gpuState = p.getString("gpu", "untested")
-        val backends = if (gpuState == "untested" || gpuState == "ok") listOf(LlmInference.Backend.GPU, LlmInference.Backend.CPU)
-                       else listOf(LlmInference.Backend.CPU)
-        var lastError: Throwable? = null
-        for (b in backends) {
-            if (b == LlmInference.Backend.GPU) p.edit().putString("gpu", "trying").commit()
-            try {
-                val opts = LlmInference.LlmInferenceOptions.builder()
-                    .setModelPath(file.absolutePath)
-                    .setMaxTokens(1280)
-                    .setMaxTopK(40)
-                    .setPreferredBackend(b)
-                    .build()
-                val e = LlmInference.createFromOptions(ctx, opts)
-                if (b == LlmInference.Backend.GPU) p.edit().putString("gpu", "ok").apply()
-                engine = e
-                state = State.READY; message = if (b == LlmInference.Backend.GPU) "Running on the GPU" else "Running on the CPU"
-                changed()
-                return e
-            } catch (t: Throwable) {
-                lastError = t
-                if (b == LlmInference.Backend.GPU) p.edit().putString("gpu", "failed").apply()
+    // ---- talking to the AI process -------------------------------------------------------------
+    //
+    // The model runs in LlmService, in a separate process: a crash inside the native AI engine
+    // then can't take BeatBridge (and the light show) down with it. If that process dies while
+    // loading or answering, we tell the user and stop trying until they tap "Try again".
+
+    private var service: Messenger? = null
+    private var binding: CompletableDeferred<Messenger?>? = null
+    private var busy = false
+    private var nextId = 1
+    private val pending = HashMap<Int, CompletableDeferred<String?>>()
+    private var lastUse = 0L
+
+    private val replies = Messenger(object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            when (msg.what) {
+                LlmService.STATUS -> when (msg.data.getString("status")) {
+                    "loading" -> { state = State.LOADING; message = ""; changed() }
+                    "ready" -> { state = State.READY; message = "Running on the CPU"; appCtx?.let { prefs(it).edit().putInt("crashes", 0).apply() }; changed() }
+                }
+                LlmService.ANSWER -> {
+                    val d = pending.remove(msg.arg1) ?: return
+                    val err = msg.data.getString("error")
+                    if (err != null) {
+                        message = "last answer failed: $err"
+                        if (state == State.LOADING) { state = State.ERROR; message = "couldn't load the model ($err). Try Delete and download again." }
+                        changed()
+                    }
+                    d.complete(msg.data.getString("text"))
+                }
             }
         }
-        state = State.ERROR
-        message = when (lastError) {
-            is UnsatisfiedLinkError -> "this phone's processor isn't supported by the AI engine (needs 64-bit ARM)"
-            else -> "couldn't load the model (${lastError?.message?.take(100) ?: "unknown error"}). Try Delete and download again."
+    })
+
+    private val conn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, b: IBinder?) {
+            service = b?.let { Messenger(it) }
+            binding?.complete(service)
         }
-        changed()
-        return null
+        /** Only called when the AI process died: it crashed or Android killed it for memory. */
+        override fun onServiceDisconnected(name: ComponentName?) {
+            service = null
+            val wasWorking = busy || pending.isNotEmpty() || state == State.LOADING
+            pending.values.forEach { it.complete(null) }
+            pending.clear()
+            if (wasWorking) {
+                val ctx = appCtx
+                val n = (ctx?.let { prefs(it).getInt("crashes", 0) } ?: 0) + 1
+                ctx?.let { prefs(it).edit().putInt("crashes", n).apply() }
+                state = State.ERROR
+                message = "the AI engine stopped while ${if (busy) "thinking" else "loading"} on this phone. " +
+                    "BeatBridge kept running. Tap Try again" + (if (model == Model.LARGE) ", or pick the smaller model" else "") + "."
+            } else if (state == State.READY) state = State.DOWNLOADED
+            changed()
+        }
     }
 
-    private val qwenTemplates: PromptTemplates = PromptTemplates.builder()
-        .setUserPrefix("<|im_start|>user\n").setUserSuffix("<|im_end|>\n")
-        .setModelPrefix("<|im_start|>assistant\n").setModelSuffix("<|im_end|>\n")
-        .setSystemPrefix("<|im_start|>system\n").setSystemSuffix("<|im_end|>\n")
-        .build()
+    private val idle = Runnable {
+        // Free the model's memory when the DJ hasn't asked anything for a while.
+        if (System.currentTimeMillis() - lastUse >= 170_000 && pending.isEmpty()) unbind()
+    }
 
-    /** Asks the model. Null when it isn't downloaded, fails to load or errors. Takes a few seconds. */
-    suspend fun ask(prompt: String, maxTokens: Int = 160): String? {
-        if (!usable) return null
-        return withContext(workerDispatcher) {
-            val e = ensureLoaded() ?: return@withContext null
-            try {
-                val opts = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                    .setTemperature(0.6f)
-                    .setTopK(20)
-                    .setPromptTemplates(qwenTemplates)
-                    .build()
-                LlmInferenceSession.createFromOptions(e, opts).use { s ->
-                    s.addQueryChunk(prompt)
-                    s.generateResponse()
-                }
-                    ?.replace("<|im_end|>", "")?.replace("<|endoftext|>", "")
-                    ?.trim()
-                    ?.let { if (it.length > maxTokens * 6) it.take(maxTokens * 6) else it }
-            } catch (t: Throwable) {
-                message = "last answer failed: ${t.message?.take(80) ?: t.javaClass.simpleName}"
-                changed()
-                null
+    private fun unbind() {
+        val ctx = appCtx ?: return
+        if (service != null || binding != null) runCatching { ctx.unbindService(conn) }
+        service = null
+        binding = null
+        if (state == State.READY || state == State.LOADING) { state = State.DOWNLOADED; message = ""; changed() }
+    }
+
+    private suspend fun connect(ctx: Context): Messenger? {
+        service?.let { return it }
+        val b = binding ?: CompletableDeferred<Messenger?>().also { d ->
+            binding = d
+            val ok = runCatching { ctx.bindService(Intent(ctx, LlmService::class.java), conn, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+            if (!ok) { binding = null; d.complete(null) }
+        }
+        return withTimeoutOrNull(15_000) { b.await() }
+    }
+
+    /** After a crash: allow another attempt. */
+    fun retry(ctx: Context) {
+        message = ""
+        state = State.NOT_DOWNLOADED
+        refreshState(ctx)
+        changed()
+    }
+
+    /** Asks the model. Null when it isn't downloaded, fails to load, crashes or takes too long. */
+    suspend fun ask(prompt: String, maxTokens: Int = 160): String? = withContext(Dispatchers.Main) {
+        if (!usable) return@withContext null
+        val ctx = appCtx ?: return@withContext null
+        val file = fileFor(ctx, model)
+        if (!file.exists()) return@withContext null
+        if (busy) return@withContext null                 // one question at a time
+        busy = true
+        lastUse = System.currentTimeMillis()
+        main.removeCallbacks(idle)
+        try {
+            val svc = connect(ctx) ?: run { message = "couldn't start the AI process"; changed(); return@withContext null }
+            val id = nextId++
+            val answer = CompletableDeferred<String?>()
+            pending[id] = answer
+            val msg = Message.obtain(null, LlmService.ASK, id, 0).apply {
+                data = Bundle().apply { putString("path", file.absolutePath); putString("prompt", prompt) }
+                replyTo = replies
             }
+            runCatching { svc.send(msg) }.onFailure { pending.remove(id); return@withContext null }
+            // The first question also loads the model (a few seconds to ~30 s on older phones).
+            val text = withTimeoutOrNull(120_000) { answer.await() }
+            if (text == null && pending.remove(id) != null) { message = "the AI took too long to answer"; changed() }
+            text?.replace("<|im_end|>", "")?.replace("<|endoftext|>", "")?.trim()
+                ?.let { if (it.length > maxTokens * 6) it.take(maxTokens * 6) else it }
+        } finally {
+            busy = false
+            lastUse = System.currentTimeMillis()
+            main.postDelayed(idle, 180_000)
         }
     }
 }
