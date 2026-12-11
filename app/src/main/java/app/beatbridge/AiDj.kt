@@ -52,7 +52,8 @@ object AiDj : NowPlaying.Listener {
         NowPlaying.listener = this
         NowPlaying.attach(ctx)
         if (!running) { running = true; main.post(ticker) }
-        if (NanoAi.state == NanoAi.State.UNKNOWN) scope.launch { NanoAi.check(); listener?.onDjChanged() }
+        LocalAi.init(ctx)
+        if (NanoAi.state == NanoAi.State.UNKNOWN) scope.launch { NanoAi.check(ctx); listener?.onDjChanged() }
         NowPlaying.track?.let { if (decision == null) onTrack(it, NowPlaying.playing) }
     }
 
@@ -79,7 +80,7 @@ object AiDj : NowPlaying.Listener {
             history += track.label
             if (history.size > 20) history.removeAt(0)
             if (upNext != null && queuedFor != null && queuedFor != track) upNext = null    // our pick (or another) started
-            if (Settings.djFollowsSongs) retune(track, askAi = foreground)
+            if (Settings.djFollowsSongs) retune(track)
         }
         listener?.onDjChanged()
     }
@@ -88,8 +89,9 @@ object AiDj : NowPlaying.Listener {
     fun retune(track: Track? = NowPlaying.track, askAi: Boolean = true) {
         val t = track ?: return
         apply(DjBrain.forTrack(t, energy))
-        if (askAi && NanoAi.state == NanoAi.State.READY) scope.launch {
-            val reply = NanoAi.ask(DjBrain.prompt(t, energy, history.dropLast(1)))
+        // Gemini Nano only answers while the app is on screen; the backup model answers any time.
+        if (askAi && DjAi.ready) scope.launch {
+            val reply = DjAi.ask(DjBrain.prompt(t, energy, history.dropLast(1)))
             val d = reply?.let { DjBrain.parseAnswer(it) }
             if (d != null && NowPlaying.track == t) {
                 apply(d)
@@ -133,10 +135,10 @@ object AiDj : NowPlaying.Listener {
     fun command(text: String, ctx: Context, done: (String) -> Unit) {
         when (val c = DjBrain.parseCommand(text)) {
             is DjCommand.Unknown -> {
-                if (NanoAi.state != NanoAi.State.READY) { done("Didn't catch that. Try \"more energy\", \"make it blue\" or \"play …\"."); return }
+                if (!DjAi.ready) { done("Didn't catch that. Try \"more energy\", \"make it blue\" or \"play …\"."); return }
                 // Let the model translate free speech into one of our commands.
                 scope.launch {
-                    val reply = NanoAi.ask(
+                    val reply = DjAi.ask(
                         "Turn this request for a light show into ONE short command from this list, reply with the command only: " +
                             "more energy | calm | club | party | make it <colour> | strobe | no strobe | brighter | dimmer | next | flash | play <song> | skip.\n" +
                             "Request: \"$text\"", 20,

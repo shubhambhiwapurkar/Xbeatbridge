@@ -762,8 +762,9 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
                 addView(text(
                     "• Knows the song from your music app and matches the lights: chill songs get slow ocean colours, " +
                     "techno gets club strobes, rock gets fire.\n\n" +
-                    "• Uses the AI built into newer phones (Gemini Nano on Pixel 9/10, Galaxy S25 and others) when it's there. " +
-                    "It runs on the phone: nothing is sent anywhere.\n\n" +
+                    "• Uses the AI built into newer phones (Gemini Nano on Pixel 9/10, Galaxy S25 and newer) when Google offers it. " +
+                    "On other phones, like the Galaxy S24, a free backup AI you download once does the job. " +
+                    "Both run on the phone: nothing is sent anywhere.\n\n" +
                     "• Talk to it: \"more energy\", \"make it blue\", \"no strobes\", \"play Daft Punk\", \"skip\".\n\n" +
                     "• Can line up the next song in your music app.", 13.5f, UiColors.dim,
                 ))
@@ -845,28 +846,137 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         p.addView(next)
 
         // On-device AI status
-        val ai = card()
-        ai.addView(cardTitle("On-device AI", "Gemini Nano: runs on the phone, works offline"))
-        ai.addView(text(NanoAi.state.label, 15f, if (NanoAi.state == NanoAi.State.READY) UiColors.good else UiColors.dim, bold = true))
-        when (NanoAi.state) {
-            NanoAi.State.DOWNLOADABLE, NanoAi.State.ERROR -> ai.addView(pillButton("Download the AI model", false) { downloadModel() }, topMargin(10))
-            NanoAi.State.UNAVAILABLE -> ai.addView(text(
-                "This phone doesn't offer Gemini Nano to apps (yet). The DJ still works with its built-in rules.", 13f, UiColors.dim,
-            ).apply { setPadding(0, dp(6), 0, 0) })
-            else -> {}
-        }
-        if (AiDj.log.isNotEmpty()) ai.addView(text(AiDj.log.joinToString("\n"), 12f, UiColors.dim).apply { setPadding(0, dp(12), 0, 0) })
-        p.addView(ai)
+        p.addView(aiCard())
     }
 
     private fun appName(pkg: String): String = runCatching {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
     }.getOrDefault("")
 
+    // ---- DJ tab: on-device AI (Gemini Nano + backup model) -----------------------------------
+
+    private var aiDetailsOpen = false
+    private var nanoChecking = false
+
+    /** Gemini Nano's status with Google's exact reason, and the downloadable backup model. */
+    private fun aiCard(): View {
+        LocalAi.init(this)
+        val self = java.lang.ref.WeakReference(this)
+        LocalAi.listener = { self.get()?.let { a -> if (a.tab == TAB_DJ && !a.isFinishing) a.renderDj() } }
+
+        val ai = card()
+        ai.addView(cardTitle("On-device AI", "Runs on the phone and works offline. Nothing is sent anywhere."))
+        ai.addView(text("DJ is using: ${DjAi.name}", 14.5f, if (DjAi.ready) UiColors.good else UiColors.dim, bold = true))
+
+        // Gemini Nano
+        ai.addView(text("Gemini Nano (built into the phone)", 13.5f, UiColors.text, bold = true).apply { setPadding(0, dp(14), 0, dp(2)) })
+        val nanoLine = when {
+            nanoChecking -> "Checking…"
+            NanoAi.state == NanoAi.State.READY -> "Ready" + (NanoAi.modelName?.let { " ($it)" } ?: "") + ". Used while BeatBridge is on screen."
+            NanoAi.state == NanoAi.State.UNAVAILABLE && NanoAi.reason.isNotEmpty() -> "Not available: ${NanoAi.reason}."
+            NanoAi.state == NanoAi.State.ERROR && NanoAi.reason.isNotEmpty() -> "Problem: ${NanoAi.reason}."
+            else -> NanoAi.state.label
+        }
+        ai.addView(text(nanoLine, 13f, if (NanoAi.state == NanoAi.State.READY) UiColors.good else UiColors.dim))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+        fun rowBtn(t: String, primary: Boolean, onClick: () -> Unit) {
+            if (row.childCount > 0) row.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+            row.addView(pillButton(t, primary, onClick), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        if (NanoAi.state == NanoAi.State.DOWNLOADABLE || (NanoAi.state == NanoAi.State.ERROR && NanoAi.reason.isEmpty()))
+            rowBtn("Download", true) { downloadModel() }
+        rowBtn("Check again", false) { checkNano() }
+        if (NanoAi.state != NanoAi.State.READY) rowBtn("Update AICore", false) { openAiCoreStore() }
+        ai.addView(row)
+        ai.addView(text(if (aiDetailsOpen) "▾ Hide details" else "▸ Details (what the phone answered)", 13f, UiColors.accentB, bold = true).apply {
+            setPadding(0, dp(12), 0, dp(4))
+            setOnClickListener { aiDetailsOpen = !aiDetailsOpen; renderDj() }
+        })
+        if (aiDetailsOpen) ai.addView(text(NanoAi.diagnostics, 11.5f, UiColors.dim).apply {
+            setTextIsSelectable(true)
+            typeface = android.graphics.Typeface.MONOSPACE
+            background = rounded(UiColors.surface2, 12)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        })
+
+        // Backup model
+        ai.addView(text("Backup AI (works on any phone)", 13.5f, UiColors.text, bold = true).apply { setPadding(0, dp(16), 0, dp(2)) })
+        ai.addView(text(
+            "For phones where Google doesn't offer Gemini Nano to apps (like the Galaxy S24). Download a free open model " +
+            "(Qwen 2.5, from Hugging Face) once over Wi-Fi; after that it works offline and even while BeatBridge is in the background.",
+            12.5f, UiColors.dim,
+        ))
+        val pick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+        for (m in LocalAi.Model.entries) {
+            if (pick.childCount > 0) pick.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+            pick.addView(chip(m.label, LocalAi.model == m) {
+                if (LocalAi.state == LocalAi.State.DOWNLOADING) toast("Cancel the download first") else { LocalAi.select(this, m); renderDj() }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        ai.addView(pick)
+        val st = LocalAi.state
+        val statusColor = when (st) { LocalAi.State.READY, LocalAi.State.DOWNLOADED -> UiColors.good; LocalAi.State.ERROR -> UiColors.peak; else -> UiColors.dim }
+        var status = LocalAi.statusLabel
+        if (st == LocalAi.State.NOT_DOWNLOADED) LocalAi.partialMb(this).takeIf { it > 0 }?.let { status = "Paused at $it of ${LocalAi.model.mb} MB" }
+        if (st == LocalAi.State.READY && LocalAi.message.isNotEmpty()) status += " · ${LocalAi.message}"
+        if (st == LocalAi.State.NOT_DOWNLOADED && LocalAi.message.isNotEmpty()) status += "\n${LocalAi.message}"
+        ai.addView(text(status, 13.5f, statusColor, bold = true).apply { setPadding(0, dp(10), 0, 0) })
+        if (st == LocalAi.State.DOWNLOADING) {
+            val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 1000; progress = (LocalAi.progress * 1000).toInt()
+            }
+            ai.addView(bar, topMargin(6))
+        }
+        val b2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+        fun b2Btn(t: String, primary: Boolean, onClick: () -> Unit) {
+            if (b2.childCount > 0) b2.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+            b2.addView(pillButton(t, primary, onClick), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        when (st) {
+            LocalAi.State.DOWNLOADING -> b2Btn("Cancel", false) { LocalAi.cancel() }
+            LocalAi.State.NOT_DOWNLOADED, LocalAi.State.ERROR ->
+                if (LocalAi.state == LocalAi.State.ERROR && LocalAi.partialMb(this) == 0 && java.io.File(filesDir, "models").listFiles()?.any { it.name == LocalAi.model.file } == true)
+                    b2Btn("Delete and re-download", false) { LocalAi.delete(this) }
+                else b2Btn("Download (${if (LocalAi.model.mb >= 1000) "%.1f GB".format(LocalAi.model.mb / 1000f) else "${LocalAi.model.mb} MB"})", true) { startLocalDownload() }
+            else -> {}
+        }
+        if (st == LocalAi.State.DOWNLOADED || st == LocalAi.State.READY || (st == LocalAi.State.NOT_DOWNLOADED && LocalAi.partialMb(this) > 0))
+            b2Btn("Delete model", false) { LocalAi.delete(this) }
+        if (b2.childCount > 0) ai.addView(b2)
+
+        if (AiDj.log.isNotEmpty()) ai.addView(text(AiDj.log.joinToString("\n"), 12f, UiColors.dim).apply { setPadding(0, dp(14), 0, 0) })
+        return ai
+    }
+
+    private fun checkNano() {
+        if (nanoChecking) return
+        nanoChecking = true; renderDj()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+            NanoAi.check(this@MainActivity)
+            nanoChecking = false
+            renderDj()
+        }
+    }
+
+    private fun openAiCoreStore() {
+        val pkg = "com.google.android.aicore"
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$pkg"))) }
+            .onFailure { runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))) } }
+    }
+
+    private fun startLocalDownload() {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val metered = cm?.isActiveNetworkMetered ?: false
+        if (metered) toast("You're on mobile data: the model is ${LocalAi.model.mb} MB. Wi-Fi is recommended.")
+        LocalAi.download(this)
+        renderDj()
+    }
+
     private fun downloadModel() {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
             NanoAi.download { msg -> runOnUiThread { djReply = msg; renderDj() } }
-            djReply = if (NanoAi.state == NanoAi.State.READY) "AI model ready" else "Download didn't finish. Try again on Wi-Fi."
+            djReply = if (NanoAi.state == NanoAi.State.READY) "Gemini Nano ready" else "Download didn't finish" +
+                (NanoAi.reason.takeIf { it.isNotEmpty() }?.let { ": $it" } ?: ". Try again on Wi-Fi.")
             renderDj()
         }
         djReply = "Starting download…"; renderDj()

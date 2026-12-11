@@ -11,8 +11,8 @@ android {
         applicationId = "app.beatbridge"
         minSdk = 29          // Android 10: first version that can capture other apps' audio
         targetSdk = 35
-        versionCode = 3
-        versionName = "3.0"
+        versionCode = 4
+        versionName = "3.1"
     }
 
     signingConfigs {
@@ -29,7 +29,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("sideload")
         }
         debug {
@@ -41,12 +41,27 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    packaging {
+        jniLibs {
+            // Compressed in the APK (smaller download; Android unpacks it once on install).
+            useLegacyPackaging = true
+            // The backup AI's engine is 20-30 MB per CPU type; every phone that can run the model
+            // is 64-bit ARM, so ship only that copy.
+            excludes += listOf(
+                "lib/armeabi-v7a/libllm_inference_engine_jni.so",
+                "lib/x86/libllm_inference_engine_jni.so",
+                "lib/x86_64/libllm_inference_engine_jni.so",
+            )
+        }
+    }
 }
 
 dependencies {
     implementation(project(":core"))
     // AI DJ: Gemini Nano through ML Kit's Prompt API (on-device; only works on phones with AICore).
     implementation("com.google.mlkit:genai-prompt:1.0.0")
+    // Backup AI for phones without Gemini Nano: a small open model run with MediaPipe LLM Inference.
+    implementation("com.google.mediapipe:tasks-genai:0.10.35")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation("junit:junit:4.13.2")
 }
