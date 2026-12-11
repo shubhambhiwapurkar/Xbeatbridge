@@ -20,6 +20,9 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- On-device AI diagnostics: is Google's AICore (Gemini Nano) installed, and which version. -->
+        <package android:name="com.google.android.aicore" />
+        <package android:name="com.google.android.as.oss" />
     </queries>
 
     <application
