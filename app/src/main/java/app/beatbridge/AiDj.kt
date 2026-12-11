@@ -17,6 +17,10 @@ import kotlinx.coroutines.launch
  *     refines it when the phone has it and the app is open).
  *  3. Optionally lines up a next song and asks the music app to play it as the current one ends.
  *  4. Takes voice or typed commands ("more energy", "make it blue", "play Daft Punk", "skip").
+ *  5. Plays live: as the song moves through breakdowns, build-ups and drops (and at least every
+ *     ~35 s) it re-picks colours and effects for that moment ([DjBrain.forSection] at once, the
+ *     on-device AI a few seconds later when one is ready), so the show keeps evolving instead of
+ *     sticking with the first pick.
  */
 object AiDj : NowPlaying.Listener {
     interface Listener { fun onDjChanged() }
@@ -28,6 +32,10 @@ object AiDj : NowPlaying.Listener {
     var upNext: String? = null
     /** Whether the main screen is visible: Gemini Nano is refused in the background. */
     @Volatile var foreground = false
+    /** The live pick for the part of the song playing now (null until the first section). */
+    var live: DjDecision? = null; private set
+    /** Part of the song the live pick is for. */
+    var liveSection: Section? = null; private set
 
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -39,9 +47,21 @@ object AiDj : NowPlaying.Listener {
     private var queuedFor: Track? = null
     private var running = false
 
+    // Live DJ state.
+    private var base: DjDecision? = null           // the song's own pick (rules or AI)
+    private var lastLiveMs = 0L
+    private var lastAiLiveMs = 0L
+    private var liveAsking = false
+    private var liveTurn = 0
+    private var sceneAtMs = 0L                     // ask Auto Show for a new scene at this time (0 = none)
+    private var sceneFor: Section? = null
+    private val recentLooks = ArrayDeque<String>()
+    private var holdUntilMs = 0L                   // a spoken/typed colour or style command wins for a while
+
     private val ticker = object : Runnable {
         override fun run() {
             sample()
+            liveTick()
             maybePlayNext()
             main.postDelayed(this, 250)
         }
@@ -102,6 +122,11 @@ object AiDj : NowPlaying.Listener {
 
     private fun apply(d: DjDecision) {
         decision = d
+        base = d
+        live = null
+        liveSection = null
+        lastLiveMs = android.os.SystemClock.elapsedRealtime()
+        sceneAtMs = 0L
         Settings.showStyle = d.style
         Settings.djPalettes = d.palettes
         Settings.djEffects = d.effects
@@ -109,6 +134,73 @@ object AiDj : NowPlaying.Listener {
         AudioService.runner?.requestNextScene()
         note("${if (d.fromAi) "AI" else "Rules"}: ${d.style.label}, ${d.palettes.joinToString(" / ")} (${d.reason})")
         appCtx?.let { Settings.save(it) }
+        listener?.onDjChanged()
+    }
+
+    /**
+     * The live DJ. Watches Auto Show's idea of where the song is (groove, breakdown, build-up,
+     * drop, peak) and re-picks colours and effects for each part, plus a refresh every ~35 s.
+     * Rules answer instantly; the AI (if ready) is asked at most every 20 s, one question at a
+     * time, and its answer refines the current part. Auto Show's own cut on a section change
+     * (the drop!) is never interrupted: the DJ's new look comes in a moment later, or with the
+     * next phrase/variation.
+     */
+    private fun liveTick() {
+        if (!Settings.aiDj || !Settings.autoShow) return
+        if (android.os.SystemClock.elapsedRealtime() < holdUntilMs) return
+        val r = AudioService.runner ?: return
+        val b = base ?: return
+        val t = NowPlaying.track ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val sec = r.director.section
+
+        if (sceneAtMs in 1..now) {
+            sceneAtMs = 0L
+            if (sec == sceneFor) r.requestNextScene()
+        }
+        val changed = sec != liveSection && sec != Section.INTRO && now - lastLiveMs > 4_000   // debounce flicker
+        val timer = now - lastLiveMs > 35_000 && sec != Section.INTRO
+        if (!changed && !timer) return
+        liveSection = sec
+        lastLiveMs = now
+        liveTurn++
+        val d = DjBrain.forSection(b, sec, energy, r.bpm, liveTurn)
+        applyLive(d, "rules")
+        if (changed) {
+            // Let Auto Show's own section cut land first; drops keep their impact for a few bars.
+            val delay = when (sec) {
+                Section.DROP -> 8_000L
+                Section.BUILD -> 0L          // keep the build-up's chop running; pools apply to its variations
+                else -> 2_500L
+            }
+            if (delay > 0) { sceneAtMs = now + delay; sceneFor = sec }
+        }
+        if (DjAi.ready && !liveAsking && now - lastAiLiveMs > 20_000) {
+            liveAsking = true
+            lastAiLiveMs = now
+            val bpm = r.bpm
+            scope.launch {
+                try {
+                    val reply = DjAi.ask(DjBrain.livePrompt(t, sec, energy, bpm, recentLooks.toList()), 100)
+                    val a = reply?.let { DjBrain.parseAnswer(it, defaultStyle = d.style) }
+                    if (a != null && NowPlaying.track == t && liveSection == sec)
+                        applyLive(a.copy(style = d.style, reason = sec.label, effects = a.effects.ifEmpty { d.effects }), "AI")
+                } finally {
+                    liveAsking = false
+                }
+            }
+        }
+    }
+
+    private fun applyLive(d: DjDecision, who: String) {
+        live = d
+        Settings.showStyle = d.style
+        Settings.djPalettes = d.palettes
+        Settings.djEffects = d.effects
+        val fx = d.effects.take(2).mapNotNull { n -> Effect.entries.firstOrNull { it.name == n }?.label }
+        recentLooks.addLast("${d.palettes.joinToString("/")} ${fx.joinToString("+")}")
+        while (recentLooks.size > 4) recentLooks.removeFirst()
+        note("Live: ${liveSection?.label ?: "—"} → ${d.palettes.joinToString(" / ")}, ${fx.joinToString(" + ")} ($who)")
         listener?.onDjChanged()
     }
 
@@ -155,8 +247,9 @@ object AiDj : NowPlaying.Listener {
     private fun run(c: DjCommand, ctx: Context): String {
         val r = AudioService.runner
         val msg = when (c) {
-            is DjCommand.Style -> { Settings.autoShow = true; Settings.showStyle = c.style; r?.requestNextScene(); "${c.style.label} mode" }
+            is DjCommand.Style -> { holdLive(); Settings.autoShow = true; Settings.showStyle = c.style; r?.requestNextScene(); "${c.style.label} mode" }
             is DjCommand.Colours -> {
+                holdLive()
                 Settings.djPalettes = c.palettes; Settings.palette = Palettes.byName(c.palettes.first()); r?.requestNextScene()
                 "Colours: ${c.palettes.joinToString(" / ")}"
             }
@@ -176,6 +269,9 @@ object AiDj : NowPlaying.Listener {
         note("You: ${c.javaClass.simpleName} → $msg")
         return msg
     }
+
+    /** Your command wins: the live DJ waits 90 s before re-picking. */
+    private fun holdLive() { holdUntilMs = android.os.SystemClock.elapsedRealtime() + 90_000; lastLiveMs = holdUntilMs }
 
     private fun note(s: String) {
         log.addFirst(s)

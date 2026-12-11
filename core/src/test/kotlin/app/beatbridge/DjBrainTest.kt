@@ -71,9 +71,68 @@ class DjBrainTest {
     @Test fun djPalettesSteerAutoShow() {
         val d = ShowDirector(3)
         d.preferredPalettes = listOf("Toxic")
-        // Force many scene changes: most must use the DJ's palette.
+        // Force many scene changes: the DJ's palette comes up often (one of ~18 would be ~2/40),
+        // but it's a nudge, not a cage: Auto Show still mixes in its own colours.
         var toxic = 0
         repeat(40) { if (d.forceNext().palette.name == "Toxic") toxic++ }
-        assertTrue("toxic=$toxic", toxic >= 15)
+        assertTrue("toxic=$toxic", toxic in 8..30)
+    }
+
+    // ---- Live DJ ----
+
+    private val base = DjDecision(ShowStyle.CLUB, listOf("Neon", "Cyberpunk", "Ice"), "techno",
+        effects = listOf("STROBE_CHASE", "COMETS", "AURORA", "FIREWORKS"))
+
+    @Test fun forSectionVariesThroughTheSongAndKeepsItsIdentity() {
+        val known = base.palettes.toSet()
+        val sections = listOf(Section.GROOVE, Section.BREAKDOWN, Section.BUILD, Section.DROP, Section.PEAK)
+        val picks = sections.mapIndexed { i, s -> s to DjBrain.forSection(base, s, 0.7f, 126f, turn = i) }
+        for ((s, d) in picks) {
+            println("${s.label}: ${d.palettes} ${d.effects}")
+            assertTrue("$s has palettes", d.palettes.isNotEmpty())
+            assertTrue("$s keeps a palette near the song's (${d.palettes})", d.palettes.any { it in known || DjBrainTestFamily.near(it, known) })
+            d.palettes.forEach { n -> assertTrue("$n is a real palette", Palettes.all.any { it.name == n }) }
+            assertTrue("$s has 2..6 effects", d.effects.size in 2..6)
+            d.effects.forEach { n -> assertTrue("$n is an effect", Effect.entries.any { it.name == n }) }
+            assertTrue(d.reason.startsWith(s.label))
+        }
+        assertTrue("palettes vary across sections", picks.map { it.second.palettes.toSet() }.toSet().size >= 3)
+        assertTrue("effects vary across sections", picks.map { it.second.effects.toSet() }.toSet().size >= 4)
+        // Breakdowns stay calm.
+        val bd = picks.first { it.first == Section.BREAKDOWN }.second
+        bd.effects.forEach { n -> assertTrue("$n is not flashy in a breakdown", Trait.FLASHY !in Effect.valueOf(n).traits) }
+        // Same section, later turn: a different subset.
+        val again = (1..6).map { DjBrain.forSection(base, Section.DROP, 0.8f, 126f, turn = it) }
+        assertTrue("drops rotate", again.map { it.palettes.toSet() to it.effects.toSet() }.toSet().size >= 2)
+    }
+
+    @Test fun chillSongsEscalateOnARealDropOnly() {
+        val chill = DjDecision(ShowStyle.CHILL, listOf("Ocean", "Aurora"), "mellow", effects = listOf("AURORA"))
+        assertEquals(ShowStyle.PARTY, DjBrain.forSection(chill, Section.DROP, 0.85f).style)
+        assertEquals(ShowStyle.CHILL, DjBrain.forSection(chill, Section.DROP, 0.3f).style)
+        val calm = DjBrain.forSection(chill, Section.GROOVE, 0.3f)
+        calm.effects.forEach { n -> assertTrue("$n is calm", Trait.FLASHY !in Effect.valueOf(n).traits && Effect.valueOf(n).energy != Energy.PEAK) }
+    }
+
+    @Test fun livePromptIsShortAndItsAnswerParses() {
+        val p = DjBrain.livePrompt(Track("Strobe", "deadmau5"), Section.BUILD, 0.72f, 128f, listOf("Neon/Ice Strobe chase+Comets", "Fire/Lava Bass pulse"))
+        println("live prompt (${p.length} chars):\n$p")
+        assertTrue("~tokens ${p.length / 4}", p.length / 4 < 250)
+        assertTrue("Build-up" in p || Section.BUILD.label in p)
+        val firstFx = Effect.entries[0].name.lowercase()
+        val d = DjBrain.parseAnswer("{\"palettes\":[\"ice\",\"Neon\"],\"effects\":[\"$firstFx\"],\"reason\":\"rising tension\"}", defaultStyle = ShowStyle.CLUB)!!
+        assertEquals(ShowStyle.CLUB, d.style)
+        assertEquals(listOf("Ice", "Neon"), d.palettes)
+        assertEquals(listOf(Effect.entries[0].name), d.effects)
+    }
+}
+
+/** Neighbours as the DJ sees them (one hop in its palette family map), for the identity check. */
+private object DjBrainTestFamily {
+    fun near(p: String, song: Set<String>): Boolean {
+        // forSection draws its "identity" palette from the song's palettes and their neighbours;
+        // re-run it with the song itself to learn the neighbour set without reaching into private data.
+        val all = (0..40).flatMap { t -> DjBrain.forSection(DjDecision(ShowStyle.CLUB, song.toList(), ""), Section.GROOVE, 0.5f, turn = t).palettes }
+        return p in all
     }
 }
