@@ -188,6 +188,9 @@ main {
 }
 .chip:active { transform: scale(.96); }
 .chip.on { background: var(--accent); border-color: transparent; color: #fff; }
+.chips.wrap { display: flex; flex-wrap: wrap; }
+.chips.wrap .chip { flex: 0 0 auto; padding-left: 14px; padding-right: 14px; }
+.sub-h { font-size: 11.5px; font-weight: 800; letter-spacing: .12em; color: var(--dim); margin: 16px 2px 8px; }
 .blurb { font-size: 13.5px; color: var(--dim); margin: 12px 2px 0; min-height: 1.4em; }
 
 /* ---------- Rows, toggles ---------- */
@@ -427,6 +430,10 @@ input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 
           <div class="lbl">Strobe &amp; flashes<small>Hard strobes on build-ups and drops</small></div>
           <button class="switch" role="switch" data-key="allowStrobe" aria-label="Strobe and flashes"></button>
         </div>
+        <div class="row" style="min-height:44px">
+          <div class="lbl">Split long strips into zones<small>Two effects at once, joined back up on the drop</small></div>
+          <button class="switch" role="switch" data-key="autoZones" aria-label="Split long strips into zones"></button>
+        </div>
         <div class="btn-row">
           <button class="btn accent-outline" id="nextBtn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l8 7-8 7z"/><path d="M19 5v14"/></svg>Next scene
@@ -525,6 +532,15 @@ input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 
       <div class="slider" style="padding-top:0">
         <div class="slider-top"><span class="lbl">Speed</span><span class="val" data-out="speed"></span></div>
         <input type="range" min="0" max="1" step="0.01" data-key="speed" data-fmt="speed" aria-label="Speed">
+      </div>
+    </div>
+    <div class="card" id="zonesCard">
+      <div class="card-head"><h3>Zones</h3><span class="sub">Long strip? Run two effects at once</span></div>
+      <div class="chips wrap" id="zoneChips"></div>
+      <p class="blurb" id="zoneBlurb"></p>
+      <div id="secondBox" class="hidden">
+        <div class="sub-h">SECOND EFFECT</div>
+        <div class="chips wrap" id="secondChips"></div>
       </div>
     </div>
     <div id="effectGroups" style="display:flex;flex-direction:column;gap:12px"></div>
@@ -668,6 +684,18 @@ const Demo = (function () {
     ['MARCHING', 'Marching', 'Colour blocks marching to the beat', 'GROOVE'],
     ['STARFIELD', 'Starfield', 'Twinkling stars', 'CALM'],
     ['PLASMA', 'Plasma', 'Liquid colour waves', 'CALM'],
+    ['CHASE', 'Beat chase', 'Blocks of light step along with the beat', 'GROOVE'],
+    ['KALEIDO', 'Kaleidoscope', 'Mirrored colour tiles that pump with the kick', 'GROOVE'],
+    ['HEARTBEAT', 'Heartbeat', 'Every kick thumps out from the centre', 'PEAK'],
+    ['FIREWORKS', 'Fireworks', 'Snares launch rockets that burst into sparks', 'PEAK'],
+    ['WATERFALL', 'Waterfall', "The melody's colour pours down the strip", 'GROOVE'],
+    ['GLITCH', 'Glitch', 'Digital blocks flicker on the hi-hats and snares', 'PEAK'],
+    ['CENTRE', 'Centre spectrum', 'Bass in the middle, treble at the ends', 'GROOVE'],
+    ['BREATHE', 'Breathe', 'The whole strip breathes once a bar', 'CALM'],
+    ['STROBE_CHASE', 'Strobe chase', 'White bars racing in 16th notes', 'PEAK'],
+    ['COMETS', 'Twin comets', 'Comets fly in from both ends and crash in the middle on the next beat', 'PEAK'],
+    ['DRUMS', 'Drum kit', 'Kick in the centre, snare around it, hi-hats at the ends', 'GROOVE'],
+    ['AURORA', 'Aurora', 'Slow curtains of northern lights', 'CALM'],
   ].map((e) => ({ id: e[0], label: e[1], blurb: e[2], energy: e[3] }));
   const pal = (name, ...c) => ({ name, colors: c });
   const palettes = [
@@ -702,12 +730,20 @@ const Demo = (function () {
     PARTY: ['Rainbow', 'Party', 'Candy', 'Sunset', 'Vaporwave', 'Aurora', 'Gold', 'Neon'],
     CHILL: ['Ocean', 'Aurora', 'Deep sea', 'Lava', 'Warm white', 'Forest', 'Ice', 'Sunset', 'Vaporwave'],
   };
+  const layouts = [
+    ['WHOLE', 'Whole strip', 'One effect on every LED', false, 1],
+    ['LAYERED', 'Layered', 'A second effect glows on top of the first', true, 1],
+    ['HALVES', 'Two halves', 'Two effects meeting in the middle', true, 30],
+    ['CENTRE', 'Centre + sides', 'One effect in the middle, another on both sides', true, 45],
+    ['THIRDS', 'Three zones', 'A · B · A', true, 54],
+    ['QUARTERS', 'Four zones', 'A · B · B · A', true, 80],
+  ].map((z) => ({ id: z[0], label: z[1], blurb: z[2], split: z[3], minLeds: z[4] }));
   const sections = ['Warming up', 'Groove', 'Build-up', 'Drop!', 'Peak', 'Breakdown', 'Groove'];
 
   const st = {
     running: true, scene: '', section: 'Groove', version: '2.4 demo',
     config: {
-      outputMode: 'DDP', autoShow: true, showStyle: 'CONCERT', allowStrobe: true,
+      outputMode: 'DDP', autoShow: true, showStyle: 'CONCERT', allowStrobe: true, autoZones: true, zoneLayout: 'WHOLE', effect2: '',
       effect: 'SPECTRUM', palette: 'Sunset', mirror: true, flip: false, speed: 0.5, blur: 0.35, trails: 0.4,
       brightness: 0.8, sensitivity: 0.6, paletteShift: 0.2, richColors: true, delayMs: 180,
     },
@@ -716,7 +752,7 @@ const Demo = (function () {
       { name: 'Desk strip', host: '192.168.1.51', leds: 60, enabled: true, online: true },
       { name: 'Bedroom', host: '192.168.1.62', leds: 150, enabled: false, online: false },
     ],
-    effects, palettes, styles,
+    effects, palettes, styles, layouts, bpm: 124,
   };
   let sectionIdx = 1, nextSceneAt = now() + 9000, lastBeatIdx = -1, flashUntil = 0;
   const t0 = now();
@@ -728,7 +764,11 @@ const Demo = (function () {
     const c = st.config;
     if (c.outputMode === 'SOUND_SYNC') st.scene = 'WLED effects · Sound Sync';
     else if (c.autoShow) st.scene = styleLabel(c.showStyle) + ' · ' + st.section + ' — ' + fxLabel(c.effect) + ' · ' + c.palette;
-    else st.scene = fxLabel(c.effect) + ' · ' + c.palette;
+    else {
+      const z = layouts.find((x) => x.id === c.zoneLayout);
+      const two = z && z.split ? ' + ' + (c.effect2 ? fxLabel(c.effect2) : 'auto') + ' (' + z.label + ')' : '';
+      st.scene = fxLabel(c.effect) + two + ' · ' + c.palette;
+    }
   }
   function newScene() {
     const c = st.config;
@@ -736,7 +776,7 @@ const Demo = (function () {
     st.section = sections[sectionIdx];
     const want = c.showStyle === 'CHILL' ? ['CALM'] : (st.section === 'Drop!' || st.section === 'Peak') ? ['PEAK', 'GROOVE'] : (st.section === 'Breakdown' || st.section === 'Warming up') ? ['CALM', 'GROOVE'] : ['GROOVE', 'PEAK'];
     let pool = effects.filter((e) => want.indexOf(e.energy) >= 0 && e.id !== c.effect);
-    if (!c.allowStrobe) pool = pool.filter((e) => e.id !== 'STROBE');
+    if (!c.allowStrobe) pool = pool.filter((e) => ['STROBE', 'STROBE_CHASE', 'GLITCH'].indexOf(e.id) < 0);
     c.effect = pick(pool).id;
     c.palette = pick(stylePalettes[c.showStyle].filter((p) => p !== c.palette));
     nextSceneAt = now() + (c.showStyle === 'CLUB' ? 6000 : c.showStyle === 'CHILL' ? 16000 : 9000);
@@ -975,7 +1015,8 @@ function render() {
   $('#hero').classList.toggle('idle', !running);
   const sec = S.section || '—';
   const pill = $('#sectionPill');
-  pill.textContent = c.outputMode === 'SOUND_SYNC' ? 'Sound Sync' : (c.autoShow ? sec : 'Manual');
+  const bpm = S.bpm ? ' · ' + S.bpm + ' BPM' : '';
+  pill.textContent = (c.outputMode === 'SOUND_SYNC' ? 'Sound Sync' : (c.autoShow ? sec : 'Manual')) + (running ? bpm : '');
   const sc = c.outputMode === 'SOUND_SYNC' ? '#5AB8FF' : c.autoShow ? (SECTION_COLOR[sec] || '#B57BFF') : '#8E95A5';
   pill.style.color = sc;
   pill.style.borderColor = sc + '55';
@@ -1012,7 +1053,9 @@ function render() {
   $('#styleBlurb').textContent = style ? style.blurb : '';
   $('#showSub').textContent = c.autoShow ? 'Runs the lights for you' : 'You pick the look';
   const fx = effectById(c.effect);
-  $('#nowName').textContent = (fx ? fx.label : (c.effect || '—')) + ' · ' + (c.palette || '—');
+  const lay = (S.layouts || []).find((z) => z.id === c.zoneLayout);
+  const fx2 = lay && lay.split ? ' + ' + ((effectById(c.effect2) || {}).label || 'auto match') : '';
+  $('#nowName').textContent = (fx ? fx.label : (c.effect || '—')) + fx2 + ' · ' + (c.palette || '—');
   $('#nowSwatch').style.background = gradientCss(paletteColors(c.palette));
 
   // Mode hint + notices
@@ -1025,6 +1068,7 @@ function render() {
   $('#fxAutoNote').classList.toggle('show', ddp && !!c.autoShow);
 
   renderDevices();
+  renderZones();
   renderEffects();
   renderPalettes();
   $('#foot').textContent = 'BeatBridge ' + (S.version ? 'v' + String(S.version).replace(/^v/, '') : '') + ' · Remote' + (demo ? ' · demo data' : '');
@@ -1062,6 +1106,34 @@ function renderDevices() {
       '<a class="dev-open" href="http://' + esc(d.host) + '/" target="_blank" rel="noopener">WLED app</a>' +
       '<button class="switch" role="switch" data-host="' + esc(d.host) + '" aria-checked="' + (!!d.enabled) + '" aria-label="' + esc(d.name || d.host) + '"></button>' +
     '</div>').join('');
+}
+
+let zonesKey = '', secondKey = '';
+function renderZones() {
+  const layouts = S.layouts || [];
+  const c = S.config;
+  $('#zonesCard').classList.toggle('hidden', !layouts.length);
+  if (!layouts.length) return;
+  const zk = layouts.map((z) => z.id).join(',');
+  if (zk !== zonesKey) {
+    zonesKey = zk;
+    $('#zoneChips').innerHTML = layouts.map((z) => '<button class="chip" data-zone="' + esc(z.id) + '">' + esc(z.label) + '</button>').join('');
+  }
+  const cur = c.zoneLayout || 'WHOLE';
+  $$('#zoneChips .chip').forEach((b) => b.classList.toggle('on', b.dataset.zone === cur));
+  const z = layouts.find((x) => x.id === cur);
+  $('#zoneBlurb').textContent = z ? z.blurb + (z.minLeds > 1 ? ' · needs ' + z.minLeds + '+ LEDs' : '') : '';
+  const split = !!(z && z.split);
+  $('#secondBox').classList.toggle('hidden', !split);
+  if (!split) return;
+  const list = (S.effects || []).filter((e) => e.id !== c.effect);
+  const sk = list.map((e) => e.id).join(',');
+  if (sk !== secondKey) {
+    secondKey = sk;
+    $('#secondChips').innerHTML = '<button class="chip" data-effect2="">Auto match</button>' +
+      list.map((e) => '<button class="chip" data-effect2="' + esc(e.id) + '">' + esc(e.label) + '</button>').join('');
+  }
+  $$('#secondChips .chip').forEach((b) => b.classList.toggle('on', b.dataset.effect2 === (c.effect2 || '')));
 }
 
 const GROUPS = [['CALM', 'CHILL', 'var(--chill)'], ['GROOVE', 'GROOVE', 'var(--groove)'], ['PEAK', 'HIGH ENERGY', 'var(--peak)']];
@@ -1171,6 +1243,19 @@ document.addEventListener('click', (ev) => {
     buzz();
     const p = { showStyle: t.dataset.style };
     setLocal(p); postConfig(p);
+  } else if (t.matches('.chip[data-zone]')) {
+    if (c.zoneLayout === t.dataset.zone) return;
+    buzz();
+    const p = { zoneLayout: t.dataset.zone, autoShow: false };
+    setLocal(p); postConfig(p);
+    const z = (S.layouts || []).find((x) => x.id === p.zoneLayout);
+    toast(z ? z.label : p.zoneLayout);
+  } else if (t.matches('.chip[data-effect2]')) {
+    buzz();
+    const p = { effect2: t.dataset.effect2, autoShow: false };
+    setLocal(p); postConfig(p);
+    const e = effectById(p.effect2);
+    toast('Second effect: ' + (e ? e.label : 'auto match'));
   } else if (t.matches('.tile[data-effect]')) {
     buzz();
     const p = { effect: t.dataset.effect, autoShow: false };

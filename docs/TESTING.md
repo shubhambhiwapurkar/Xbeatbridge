@@ -17,9 +17,17 @@ About 15 minutes. Tick what works and note anything odd. The two logs below help
    - [ ] *Next scene*, *Flash* and *Shuffle* work.
    - [ ] Effects tab: Mirror, Flip and Speed. Colours tab: palettes, Soft blend, Trails.
    - [ ] *Lights by → WLED's own sound effects* (needs Audio Reactive set to Receive on the WLED).
+   - [ ] **New Auto Show**: Live shows the tempo ("128 BPM · Groove"). Is it right for a few songs?
+   - [ ] Lights hit on the beat; scenes change on the start of a bar, not mid-bar.
+   - [ ] An EDM song with a build-up: the lights chop faster, black out in the gap, and the drop
+         lands with a colour burst.
+   - [ ] Long strip (120+ LEDs): Auto Show sometimes splits it into zones with two effects, and
+         joins them back up on drops. *Split long strips into zones* off: it stays one effect.
+   - [ ] **Zones (manual)**: Effects → *Zones*. Each layout, a second effect and *Auto match*.
 5. **Phone remote**:
    - [ ] *Phone remote* tab shows a QR code. Scan it with the phone and the page opens.
    - [ ] Start/stop, brightness and effects from the phone change the lights.
+   - [ ] Effects tab → *Zones*: layout and second effect change the lights; the Live pill shows BPM.
 6. **AI DJ**:
    - [ ] Turn it on. *Now playing* shows the Spotify or browser song.
    - [ ] Change the song: style and colours change.
@@ -47,6 +55,9 @@ About 15 minutes. Tick what works and note anything odd. The two logs below help
          give silence; that's this Android API, not a bug.
    - [ ] *Battery saver* on: still in sync?
 3. **Live**: [ ] *Next scene* and *Flash* buttons work.
+   - [ ] The tempo shows under the scene ("128 BPM · Groove") and looks right.
+   - [ ] Auto Show → *Split long strips into zones*: on a long strip it runs two effects at once.
+   - [ ] Effects tab → *Zones*: each layout, a second effect, *Auto match*.
 4. **DJ tab**:
    - [ ] Turn on AI DJ, then **Allow access**. On Android 13+ you may first need *App info → ⋮ → Allow
          restricted settings*.

@@ -4,6 +4,7 @@ import app.beatbridge.Effect
 import app.beatbridge.MiniJson
 import app.beatbridge.Palettes
 import app.beatbridge.ShowStyle
+import app.beatbridge.ZoneLayout
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -122,6 +123,8 @@ object RemoteServer {
             "effects" to Effect.entries.map { mapOf("id" to it.name, "label" to it.label, "blurb" to it.blurb, "energy" to it.energy.name) },
             "palettes" to Palettes.all.map { p -> mapOf("name" to p.name, "colors" to p.argb.map { hex(it) }) },
             "styles" to ShowStyle.entries.map { mapOf("id" to it.name, "label" to it.label, "blurb" to it.blurb) },
+            "layouts" to ZoneLayout.entries.map { mapOf("id" to it.name, "label" to it.label, "blurb" to it.blurb, "split" to it.split, "minLeds" to it.minLeds) },
+            "bpm" to (l?.frame?.let { f -> if (f.tempoConfidence >= app.beatbridge.BeatTracker.CONFIDENT && f.bpm > 0f) Math.round(f.bpm) else 0 } ?: 0),
             "dj" to mapOf(
                 "enabled" to DesktopConfig.aiDj,
                 "track" to DesktopDj.track.value?.let { mapOf("title" to it.title, "artist" to it.artist, "app" to it.app) },

@@ -24,6 +24,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
 
@@ -38,6 +39,7 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
     private lateinit var spectrum: SpectrumView
     private lateinit var strip: LedStripView
     private lateinit var sceneText: TextView
+    private lateinit var tempoText: TextView
     private lateinit var deviceChip: TextView
     private lateinit var liveDynamic: LinearLayout
 
@@ -109,13 +111,21 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         spectrum.update(frame)
         if (rgb != null) { lastPreviewPixels = rgb.size / 3; strip.update(rgb, lastPreviewPixels) } else strip.clear()
         sceneText.text = scene
+        tempoText.text = tempoLabel(frame)
+    }
+
+    /** "128 BPM · Groove" while the tempo is clear; the section only in Auto Show. */
+    private fun tempoLabel(f: AudioFrame): String {
+        val bpm = if (f.tempoConfidence >= BeatTracker.CONFIDENT && f.bpm > 0f) "${f.bpm.roundToInt()} BPM" else ""
+        val section = if (Settings.autoShow && Settings.outputMode == OutputMode.DDP) AudioService.runner?.director?.section?.label.orEmpty() else ""
+        return listOf(bpm, section).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
     override fun onStatus(text: String, running: Boolean) {
         statusText.text = text
         startButton.text = if (running) "■  Stop the show" else "▶  Start the show"
         startButton.background = if (running) rounded(UiColors.surface2, 30, UiColors.stroke) else accentGradient(30)
-        if (!running) { spectrum.clear(); strip.clear(); sceneText.text = "" }
+        if (!running) { spectrum.clear(); strip.clear(); sceneText.text = ""; tempoText.text = "" }
     }
 
     // ---- shell: pages + bottom navigation ----------------------------------------------------
@@ -202,6 +212,8 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         preview.addView(spectrum, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(88)).apply { topMargin = dp(14) })
         sceneText = text("", 13.5f, UiColors.accentB, bold = true).apply { setPadding(0, dp(12), 0, 0) }
         preview.addView(sceneText)
+        tempoText = text("", 12.5f, UiColors.dim, bold = true).apply { letterSpacing = 0.05f; setPadding(0, dp(2), 0, 0) }
+        preview.addView(tempoText)
         p.addView(preview)
 
         startButton = text("▶  Start the show", 18f, Color.WHITE, bold = true).apply {
@@ -259,8 +271,12 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
             show.addView(toggleRow("Strobe & flashes", "Turn off if flashing light bothers anyone", Settings.allowStrobe) {
                 Settings.allowStrobe = it; save()
             })
+            show.addView(toggleRow("Split long strips into zones", "Runs two effects at once on different parts of the strip, and joins them back up on the drop", Settings.autoZones) {
+                Settings.autoZones = it; save()
+            })
         } else {
-            val look = if (Settings.outputMode == OutputMode.DDP) "${Settings.effect.label} · ${Settings.palette.name}"
+            val zones = if (Settings.zoneLayout.split) " + ${Settings.effect2?.label ?: "auto"} (${Settings.zoneLayout.label})" else ""
+            val look = if (Settings.outputMode == OutputMode.DDP) "${Settings.effect.label}$zones · ${Settings.palette.name}"
                        else "Pick an effect and palette from WLED's list"
             show.addView(text(look, 16f, bold = true).apply { setPadding(0, dp(14), 0, dp(10)) })
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -369,6 +385,7 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
             Settings.speed = it / 100f
         })
         p.addView(mods)
+        p.addView(zonesCard())
 
         for (energy in Energy.entries) {
             p.addView(groupLabel(energy))
@@ -385,6 +402,31 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
                 })
                 if (idx == list.size - 1 && idx % 2 == 0) row!!.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { leftMargin = dp(5) })
             }
+        }
+    }
+
+    /** Manual zones: split the strip into parts that run two effects at once. */
+    private fun zonesCard(): View = card().apply {
+        addView(cardTitle("Zones", "Got a long strip? Split it into zones that run two effects at once."))
+        val layouts = FlowLayout(this@MainActivity)
+        for (z in ZoneLayout.entries) layouts.addView(chip(z.label, z == Settings.zoneLayout) {
+            Settings.zoneLayout = z; pauseAuto(); renderEffects()
+        })
+        addView(layouts)
+        val z = Settings.zoneLayout
+        val fits = Settings.ledCount >= z.minLeds
+        addView(text(
+            z.blurb + if (!fits) " (needs ${z.minLeds}+ LEDs; your ${Settings.ledCount} LEDs use a simpler split)" else "",
+            13f, if (fits) UiColors.accentB else UiColors.dim,
+        ).apply { setPadding(0, dp(10), 0, 0) })
+        if (z.split) {
+            addView(text("SECOND EFFECT", 12f, UiColors.dim, bold = true).apply { letterSpacing = 0.1f; setPadding(0, dp(16), 0, dp(6)) })
+            val flow = FlowLayout(this@MainActivity)
+            flow.addView(chip("Auto match", Settings.effect2 == null) { Settings.effect2 = null; save(); renderEffects() })
+            for (e in Effect.entries) if (e != Settings.effect) flow.addView(chip(e.label, e == Settings.effect2) {
+                Settings.effect2 = e; pauseAuto(); renderEffects()
+            })
+            addView(flow)
         }
     }
 
