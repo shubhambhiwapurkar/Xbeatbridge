@@ -43,6 +43,9 @@ class ShowRunner(
     /** Human-readable description of what is showing. */
     @Volatile var scene = ""
         private set
+    /** Tempo of the music when it is clear, else 0. */
+    @Volatile var bpm = 0f
+        private set
     /** LED output of the first device (or a 60-LED preview), for on-screen previews. */
     @Volatile var previewRgb: ByteArray? = null
         private set
@@ -67,28 +70,41 @@ class ShowRunner(
         if (!ddp) devices.forEach { loadWledLists(it.host) }
 
         // ---- decide the scene ----------------------------------------------------------
+        bpm = if (frame.tempoConfidence >= BeatTracker.CONFIDENT) frame.bpm else 0f
         var change: SceneChange? = null
         if (auto) {
             director.style = cfg.showStyle
             director.allowStrobe = cfg.allowStrobe
             director.preferredPalettes = cfg.djPalettes
+            director.preferredEffects = cfg.djEffects
+            director.allowZones = cfg.autoZones
             change = director.update(frame, dt)
             if (nextRequested) { nextRequested = false; change = director.forceNext() }
         } else nextRequested = false
 
         val allEngines = engines.values + preview
+        val manualLook = if (auto) null else manualLook()
         for (e in allEngines) {
+            e.flashes = cfg.allowStrobe
             if (auto) {
                 if (change != null) {
-                    e.setScene(change.effect, change.palette, change.fadeSeconds)
+                    e.setLook(change.look, change.fadeSeconds)
+                    change.accent?.let { e.accent = it }
+                    if (change.burst) e.burst()
                     if (change.flash > 0f) e.flash(change.flash)
                 }
                 e.strobe = director.strobe
                 e.strobeHz = director.strobeHz
                 e.speed = cfg.speedMultiplier() * director.speed
+                e.chop = director.chop
+                e.chopRate = director.chopRate
+                e.dim = director.dim
             } else {
-                e.setScene(cfg.effect, cfg.palette, 0.6f)
+                e.setLook(manualLook!!, 0.6f)
+                e.accent = Accent.NONE
                 e.strobe = 0f
+                e.chop = 0f
+                e.dim = 1f
                 e.speed = cfg.speedMultiplier()
             }
             if (flashRequested) e.flash(1f)
@@ -110,13 +126,13 @@ class ShowRunner(
                 seq = if (seq >= 15) 1 else seq + 1
                 if (first == null) { configure(preview, 60); first = preview.render(frame, dt).copyOf() }
                 previewRgb = first
-                scene = if (auto) "${director.label} — ${(engines.values.firstOrNull() ?: preview).let { "${it.effect.label} · ${it.palette.name}" }}"
-                        else "${cfg.effect.label} · ${cfg.palette.name}"
+                val shown = (engines.values.firstOrNull() ?: preview).look.label
+                scene = if (auto) "${director.label} — $shown" else shown
             } else {
                 WledProtocol.syncPacket(frame, frame.beat, syncBuf)
                 if (cfg.multicast || devices.isEmpty()) socket.send(DatagramPacket(syncBuf, syncBuf.size, multicast, WledProtocol.SYNC_PORT))
                 else for (d in devices) addrs[d.host]?.let { socket.send(DatagramPacket(syncBuf, syncBuf.size, it, WledProtocol.SYNC_PORT)) }
-                if (auto && change != null) switchWledEffects(devices, change)
+                if (auto && change != null && !change.variation) switchWledEffects(devices, change)
                 previewRgb = null
                 scene = if (!auto) "WLED effects" else if (wledScene.isEmpty()) director.label else "${director.label} — $wledScene"
             }
@@ -128,7 +144,15 @@ class ShowRunner(
 
     private fun newEngine(d: Device) = LightEngine(d.leds).also { e ->
         // Join the show already in progress.
-        e.setScene(preview.effect, preview.palette, 0f)
+        e.setLook(preview.look, 0f)
+        e.accent = preview.accent
+    }
+
+    /** Manual mode: the chosen effect, split into zones when a layout is picked. */
+    private fun manualLook(): Look {
+        val layout = cfg.zoneLayout
+        val second = if (layout.split) cfg.effect2 ?: cfg.effect.complement(java.util.Random(cfg.effect.ordinal * 31L), cfg.allowStrobe) else null
+        return Look(cfg.effect, cfg.palette, second = second, palette2 = cfg.palette, layout = layout)
     }
 
     private fun configure(e: LightEngine, leds: Int) {
