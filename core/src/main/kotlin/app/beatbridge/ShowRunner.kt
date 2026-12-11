@@ -23,6 +23,12 @@ class ShowRunner(
     private val onError: (String?) -> Unit = {},
 ) {
     val director = ShowDirector()
+    /** Game mode: listens for engines, gunfire, sirens and music (runs only while [ShowConfig.gameMode] is on). */
+    val game = GameDirector()
+    private var gameWasOn = false
+    private var gameLookFor: GameScene? = null
+    private var gameLook: Look? = null
+    private val gameRnd = java.util.Random(17)
     private val engines = HashMap<Device, LightEngine>()
     private val preview = LightEngine(60)
     private val addrs = ConcurrentHashMap<String, InetAddress>()
@@ -58,7 +64,7 @@ class ShowRunner(
 
     /** Manual mode: jump to a random effect and palette. */
     fun shuffle() {
-        cfg.effect = Effect.entries.filter { it != cfg.effect }.random()
+        cfg.effect = Effect.entries.filter { it != cfg.effect && Trait.GAME !in it.traits }.random()
         cfg.palette = Palettes.all.filter { it != cfg.palette }.random()
     }
 
@@ -85,13 +91,39 @@ class ShowRunner(
             if (nextRequested) { nextRequested = false; change = director.forceNext() }
         } else nextRequested = false
 
+        // ---- game mode: what does the game sound like? -------------------------------------
+        val gameOn = cfg.gameMode
+        if (gameOn != gameWasOn) { game.reset(); gameLookFor = null; gameWasOn = gameOn }
+        var musicFade = -1f
+        if (gameOn) {
+            game.update(frame, dt)
+            gameLabel = "Game · ${game.label}"
+            // Back to music: start a fresh Auto Show scene, faded in over a second.
+            if (ddp && game.sceneChanged && game.scene == GameScene.MUSIC) {
+                if (auto) change = director.forceNext()
+                musicFade = 1f
+            }
+        } else gameLabel = ""
+        val takeover = gameOn && ddp && game.scene != GameScene.MUSIC
+        val gLook = if (takeover) gameSceneLook() else null
+
         val allEngines = engines.values + preview
         val manualLook = if (auto) null else manualLook()
         for (e in allEngines) {
             e.flashes = cfg.allowStrobe
-            if (auto) {
+            if (gLook != null) {
+                e.setLook(gLook, 1f)
+                e.accent = Accent.NONE
+                e.strobe = 0f
+                e.chop = 0f
+                e.dim = 1f
+                e.wash = when (game.scene) { GameScene.ACTION -> 0.06f; GameScene.CALM -> 0.04f; else -> 0f }
+                e.baseLevel = if (game.scene == GameScene.ACTION) 0.55f else 1f
+                e.speed = cfg.speedMultiplier()
+            } else if (auto) {
+                e.baseLevel = 1f
                 if (change != null) {
-                    e.setLook(change.look, change.fadeSeconds)
+                    e.setLook(change.look, if (musicFade > 0f) musicFade else change.fadeSeconds)
                     change.accent?.let { e.accent = it }
                     if (change.burst) e.burst()
                     if (change.flash > 0f) e.flash(change.flash)
@@ -104,7 +136,8 @@ class ShowRunner(
                 e.dim = director.dim
                 e.wash = director.wash
             } else {
-                e.setLook(manualLook!!, 0.6f)
+                e.baseLevel = 1f
+                e.setLook(manualLook!!, if (musicFade > 0f) musicFade else 0.6f)
                 e.accent = Accent.NONE
                 e.strobe = 0f
                 e.chop = 0f
@@ -112,6 +145,12 @@ class ShowRunner(
                 e.wash = 0f
                 e.speed = cfg.speedMultiplier()
             }
+            if (gameOn && ddp) {
+                e.rpm = game.rpm
+                e.siren = if (game.scene == GameScene.MUSIC) game.siren * 0.5f else game.siren
+                e.sirenPhase = game.sirenPhase
+                for (ev in game.events) e.gameEvent(ev.type, ev.strength)
+            } else { e.rpm = 0f; e.siren = 0f }
             if (flashRequested) e.flash(1f)
         }
         flashRequested = false
@@ -132,20 +171,49 @@ class ShowRunner(
                 if (first == null) { configure(preview, 60); first = preview.render(frame, dt).copyOf() }
                 previewRgb = first
                 val shown = (engines.values.firstOrNull() ?: preview).look.label
-                scene = if (auto) "${director.label} — $shown" else shown
+                scene = when {
+                    takeover -> "$gameLabel — $shown"
+                    gameOn -> "$gameLabel — ${if (auto) "${director.label} — $shown" else shown}"
+                    auto -> "${director.label} — $shown"
+                    else -> shown
+                }
             } else {
                 WledProtocol.syncPacket(frame, frame.beat, syncBuf)
                 if (cfg.multicast || devices.isEmpty()) socket.send(DatagramPacket(syncBuf, syncBuf.size, multicast, WledProtocol.SYNC_PORT))
                 else for (d in devices) addrs[d.host]?.let { socket.send(DatagramPacket(syncBuf, syncBuf.size, it, WledProtocol.SYNC_PORT)) }
                 if (auto && change != null && !change.variation) switchWledEffects(devices, change)
                 previewRgb = null
-                scene = if (!auto) "WLED effects" else if (wledScene.isEmpty()) director.label else "${director.label} — $wledScene"
+                val s = if (!auto) "WLED effects" else if (wledScene.isEmpty()) director.label else "${director.label} — $wledScene"
+                scene = if (gameOn) "$gameLabel — $s" else s
             }
             if (errored) { errored = false; onError(null) }
         } catch (e: Exception) {
             if (!errored) { errored = true; onError("Send failed: ${e.message}") }
         }
     }
+
+    /**
+     * Game mode's own looks: speed lines in hot colours while driving, a dark smouldering fire
+     * under the gunfire, and a slow calm glow (one of three, picked when the game turns calm).
+     */
+    private fun gameSceneLook(): Look {
+        val sc = game.scene
+        val key = if (sc == GameScene.CALM) game.calmVariant else 0
+        if (sc == gameLookFor && gameLook != null && (sc != GameScene.CALM || key == calmKey)) return gameLook!!
+        val p = { names: List<String> -> Palettes.byName(names[gameRnd.nextInt(names.size)]) }
+        val look = when (sc) {
+            GameScene.DRIVING -> Look(Effect.SPEED, p(listOf("Fire", "Sunset", "Lava")))
+            GameScene.ACTION -> Look(Effect.FIRE, p(listOf("Blood moon", "Fire", "Lava")))
+            else -> when (key) {
+                0 -> Look(Effect.AMBIENT, p(listOf("Ocean", "Deep sea", "Aurora", "Forest")))
+                1 -> Look(Effect.AURORA, p(listOf("Aurora", "Ocean", "Deep sea")))
+                else -> Look(Effect.LAVA, p(listOf("Deep sea", "Vaporwave", "Ocean")))
+            }
+        }
+        gameLookFor = sc; calmKey = key; gameLook = look
+        return look
+    }
+    private var calmKey = -1
 
     private fun newEngine(d: Device) = LightEngine(d.leds).also { e ->
         // Join the show already in progress.

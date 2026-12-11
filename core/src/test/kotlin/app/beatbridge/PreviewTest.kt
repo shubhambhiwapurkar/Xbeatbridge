@@ -87,4 +87,55 @@ class PreviewTest {
         stats("rock_auto", render("rock_auto", Synth.rock(110f, 40f).first, false))
         stats("rock_zones", render("rock_zones", Synth.rock(110f, 40f).first, true))
     }
+
+    /**
+     * Game mode through the real [ShowRunner] (60-LED preview, mirror on): 8 s calm ambience
+     * with talking, a 14 s drive through three gears with a siren joining after 4 s, a 10 s
+     * firefight, then the radio comes on (house). One column block per LED, a grey row on every
+     * game scene change.
+     */
+    @Test fun gameShow() {
+        val total = 48f
+        val s = Synth(seconds = total)
+        s.ambience(0f, total, 0.02f)
+        s.speech(1f, 6f)
+        s.engine(8f, 14f, 60f, 210f, gears = 3)
+        s.siren(12f, 10f, amp = 0.15f)
+        val rnd = java.util.Random(4)
+        for (k in 0 until 13) {
+            val t = 22.5f + k * 0.7f + (rnd.nextFloat() - 0.5f) * 0.25f
+            if (k == 3 || k == 9) s.explosion(t) else s.gunshot(t, 0.5f + 0.4f * rnd.nextFloat())
+        }
+        val music = Synth.house(124f, 16f).first
+        System.arraycopy(music.out, 0, s.out, (32f * s.rate).toInt(), music.out.size)
+
+        val cfg = ShowConfig().apply { gameMode = true }
+        val runner = ShowRunner(cfg, java.net.DatagramSocket())
+        val rows = ArrayList<IntArray>()
+        val marks = HashSet<Int>()
+        val labels = LinkedHashMap<String, Float>()
+        var lastT = 0f; var nextFrameT = 0f
+        for ((t, f) in s.analyse()) {
+            val dt = (t - lastT).coerceIn(0.001f, 0.1f); lastT = t
+            runner.process(f, dt)
+            if (runner.game.sceneChanged) { marks += rows.size; println("%.2f  %s".format(t, runner.scene)) }
+            labels.putIfAbsent(runner.gameLabel.substringBefore(" ·  ").replace(Regex("\\d+ %"), "N %"), t)
+            val rgb = runner.previewRgb ?: continue
+            if (t >= nextFrameT) {
+                nextFrameT += 0.02f
+                rows += IntArray(300) { x ->
+                    val i = x / 5
+                    ((rgb[i * 3].toInt() and 0xFF) shl 16) or ((rgb[i * 3 + 1].toInt() and 0xFF) shl 8) or (rgb[i * 3 + 2].toInt() and 0xFF)
+                }
+            }
+        }
+        runner.close()
+        println("labels: $labels")
+        val img = BufferedImage(300, rows.size, BufferedImage.TYPE_INT_RGB)
+        for (y in rows.indices) for (x in 0 until 300) img.setRGB(x, y, if (y in marks) 0x808080 else rows[y][x])
+        File("build/preview").mkdirs()
+        ImageIO.write(img, "png", File("build/preview/game_show.png"))
+        stats("game_show", img)
+        assertTrue("heard driving, action and music: $labels", listOf("Driving", "Action", "Music").all { w -> labels.keys.any { it.contains(w) } })
+    }
 }
