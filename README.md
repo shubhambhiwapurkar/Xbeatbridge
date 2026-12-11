@@ -110,12 +110,40 @@ it looks exactly like the WLED app.
 
 | Mode | What it does | Needs |
 |---|---|---|
-| **BeatBridge effects (DDP)**, default | BeatBridge renders 22 effects × 18 palettes and streams pixels over DDP (UDP 4048). | Any WLED, ESP8266 included |
+| **BeatBridge effects (DDP)**, default | BeatBridge renders 34 effects × 18 palettes and streams pixels over DDP (UDP 4048). | Any WLED, ESP8266 included |
 | **WLED's own sound effects (Sound Sync)** | Sends WLED Audio Reactive V2 sync packets (UDP 11988), so WLED's ♪/♫ effects react. Auto Show switches WLED effects too. | ESP32 WLED with Audio Reactive set to **Receive** |
 
 **Auto Show** styles: Concert (build-ups, drops, strobes), Club (fast cuts), Party (colourful, no
 strobe) and Chill (slow fades). It tracks intro / groove / peak / breakdown / build / drop and
 changes scenes on musical phrases.
+
+### Smarter Auto Show
+
+- **Locked to the beat.** BeatBridge finds the song's tempo (shown as "128 BPM" on Live) and keeps
+  a beat clock running, so lights hit on the beat even when the kick is quiet. It counts bars and
+  changes scenes on beat 1 of a phrase, like a lighting operator would.
+- **Hears the drums.** Kick, snare/clap and hi-hats are detected separately. Effects and drum
+  layers use them: the strip pumps with the kick, glitters on hi-hats and flashes on snares.
+- **Build-ups and drops.** During a build-up the zones "chop" faster and faster with the snare
+  roll; when the music cuts out before a drop the lights black out, then the drop lands with a
+  colour burst from the centre and a hard cut to a high-energy look.
+- **Matches the song.** Effects are picked for what the music is doing: bass-heavy songs get
+  kick-driven effects, busy hi-hats get sparkles, vocals and pads get flowing ones. The AI DJ can
+  suggest effects per song too.
+- **34 effects**, 12 new: Beat chase, Kaleidoscope, Heartbeat, Fireworks, Waterfall, Glitch,
+  Centre spectrum, Breathe, Strobe chase, Twin comets, Drum kit and Aurora.
+
+### Zones: several effects at once
+
+Long strips can be split into zones that run two effects side by side: *Two halves*,
+*Centre + sides*, *Three zones* (A · B · A), *Four zones* (A · B · B · A), or *Layered* (a second
+effect glows on top of the first). Zones stay mirrored so the strip looks symmetric.
+
+- **Auto Show** splits long strips by itself and joins everything back into one big look on the
+  drop (*Split long strips into zones* on Live; on by default).
+- **Manual**: Effects → *Zones*. Pick a layout and a second effect, or let BeatBridge pick one
+  that contrasts with the first (*Auto match*).
+- Each layout needs enough LEDs per zone (Four zones: 80+). Shorter strips use a simpler split.
 
 ## Troubleshooting
 

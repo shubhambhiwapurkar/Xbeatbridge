@@ -42,16 +42,19 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.beatbridge.BeatTracker
 import app.beatbridge.Device
 import app.beatbridge.Effect
 import app.beatbridge.Energy
 import app.beatbridge.OutputMode
 import app.beatbridge.Palettes
 import app.beatbridge.ShowStyle
+import app.beatbridge.ZoneLayout
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import java.awt.image.BufferedImage
+import kotlin.math.roundToInt
 
 /** Scrollable page with a centred, max-width column. */
 @Composable
@@ -81,6 +84,12 @@ fun LiveScreen(version: Int, bump: () -> Unit) {
                 if (running) live?.scene?.ifEmpty { "Listening…" } ?: "Listening…" else "Show stopped",
                 color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold,
             )
+            val tempo = live?.frame?.takeIf { running }?.let { f ->
+                val bpm = if (f.tempoConfidence >= BeatTracker.CONFIDENT && f.bpm > 0f) "${f.bpm.roundToInt()} BPM" else ""
+                val section = if (cfg.autoShow && cfg.outputMode == OutputMode.DDP) DesktopShow.runner?.director?.section?.label.orEmpty() else ""
+                listOf(bpm, section).filter { it.isNotEmpty() }.joinToString(" · ")
+            }.orEmpty()
+            if (tempo.isNotEmpty()) SmallText(tempo, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(14.dp))
             LedStrip(live?.rgb)
             Spacer(Modifier.height(16.dp))
@@ -103,6 +112,9 @@ fun LiveScreen(version: Int, bump: () -> Unit) {
                 Chips(ShowStyle.entries.map { it.label }, cfg.showStyle.ordinal) { cfg.showStyle = ShowStyle.entries[it]; changed(bump) }
                 SmallText(cfg.showStyle.blurb, modifier = Modifier.padding(top = 8.dp))
                 ToggleRow("Strobes and flashes", "Turn off if strobing bothers anyone in the room", cfg.allowStrobe) { cfg.allowStrobe = it; changed(bump) }
+                ToggleRow("Split long strips into zones", "Runs two effects at once on different parts of the strip, and joins them back up on the drop", cfg.autoZones) {
+                    cfg.autoZones = it; changed(bump)
+                }
             }
         }
 
@@ -137,6 +149,7 @@ fun EffectsScreen(version: Int, bump: () -> Unit) {
             ToggleRow("Flip", "Run the strip the other way", cfg.flip) { cfg.flip = it; changed(bump) }
             SliderRow("Speed", cfg.speed, format = { String.format(java.util.Locale.US, "%.2f×", 0.25f + it * it * 2.25f) }) { cfg.speed = it }
         }
+        ZonesCard(version, bump)
         for (energy in Energy.entries) {
             GroupLabel(when (energy) { Energy.CALM -> "CHILL"; Energy.GROOVE -> "GROOVE"; Energy.PEAK -> "HIGH ENERGY" },
                 when (energy) { Energy.CALM -> C.calm; Energy.GROOVE -> C.groove; Energy.PEAK -> C.peak })
@@ -144,6 +157,31 @@ fun EffectsScreen(version: Int, bump: () -> Unit) {
                 Tile(fx.label, fx.blurb, selected = !cfg.autoShow && cfg.effect == fx) {
                     cfg.effect = fx; cfg.autoShow = false; changed(bump)
                 }
+            }
+        }
+    }
+}
+
+/** Manual zones: split long strips into parts that run two effects at once. */
+@Composable
+private fun ZonesCard(version: Int, bump: () -> Unit) {
+    val cfg = DesktopConfig
+    @Suppress("UNUSED_EXPRESSION") version   // recompose when settings change (also from the phone remote)
+    Card(title = "Zones", subtitle = "Got a long strip? Split it into zones that run two effects at once.") {
+        Chips(ZoneLayout.entries.map { it.label }, cfg.zoneLayout.ordinal) {
+            cfg.zoneLayout = ZoneLayout.entries[it]; cfg.autoShow = false; changed(bump)
+        }
+        val z = cfg.zoneLayout
+        val shortest = cfg.devices.filter { it.enabled }.minOfOrNull { it.leds }
+        val note = if (shortest != null && shortest < z.minLeds) " Lights with fewer than ${z.minLeds} LEDs use a simpler split." else ""
+        SmallText(z.blurb + "." + note, color = C.accentB, modifier = Modifier.padding(top = 8.dp))
+        if (z.split) {
+            Spacer(Modifier.height(10.dp))
+            GroupLabel("SECOND EFFECT", C.dim)
+            val choices = Effect.entries.filter { it != cfg.effect }
+            val sel = cfg.effect2?.let { e -> choices.indexOf(e).takeIf { it >= 0 }?.plus(1) } ?: 0
+            Chips(listOf("Auto match") + choices.map { it.label }, sel) {
+                cfg.effect2 = if (it == 0) null else choices[it - 1]; cfg.autoShow = false; changed(bump)
             }
         }
     }
