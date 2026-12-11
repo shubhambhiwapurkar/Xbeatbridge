@@ -47,6 +47,12 @@ open class ShowConfig {
     @Volatile var paletteShift = 0f
 
     /** Auto Show may split long strips into zones running different effects. */
+    /**
+     * Game mode (experimental): instead of a music show, react to what happens in a game:
+     * gunshots, explosions, engines (speed bar), sirens, and the game's own music.
+     */
+    @Volatile var gameMode = false
+
     @Volatile var autoZones = true
     /** Manual mode: zone layout and second effect (null = BeatBridge picks a matching one). */
     @Volatile var zoneLayout = ZoneLayout.WHOLE
@@ -97,6 +103,7 @@ open class ShowConfig {
         "trails" to trails,
         "richColors" to richColors,
         "paletteShift" to paletteShift,
+        "gameMode" to gameMode,
         "autoZones" to autoZones,
         "zoneLayout" to zoneLayout.name,
         "effect2" to (effect2?.name ?: ""),
@@ -126,6 +133,7 @@ open class ShowConfig {
                 "trails" -> trails = unit(v)
                 "richColors" -> richColors = bool(v)
                 "paletteShift" -> paletteShift = unit(v)
+                "gameMode" -> gameMode = bool(v)
                 "autoZones" -> autoZones = bool(v)
                 "zoneLayout" -> zoneLayout = ZoneLayout.valueOf(v.toString())
                 "effect2" -> effect2 = v?.toString()?.takeIf { it.isNotBlank() }?.let { Effect.valueOf(it) }

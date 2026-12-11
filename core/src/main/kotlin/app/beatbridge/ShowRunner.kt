@@ -49,6 +49,9 @@ class ShowRunner(
     /** LED output of the first device (or a 60-LED preview), for on-screen previews. */
     @Volatile var previewRgb: ByteArray? = null
         private set
+    /** Game mode: what BeatBridge hears in the game right now, e.g. "Driving · 62 %" (empty when off). */
+    @Volatile var gameLabel = ""
+        private set
 
     fun requestNextScene() { nextRequested = true }
     fun requestFlash() { flashRequested = true }
