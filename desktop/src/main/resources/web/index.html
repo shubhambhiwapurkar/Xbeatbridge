@@ -458,6 +458,15 @@ input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 
     </div>
 
 
+    <div class="card" id="gameCard">
+      <div class="card-head"><h3>Game mode</h3><span class="sub">experimental</span></div>
+      <div class="row" style="min-height:44px">
+        <div class="lbl">React to the game<small>Gunshots flash, explosions burst, engines drive a speed bar, sirens bring police lights, in-game music gets the music show</small></div>
+        <button class="switch" role="switch" data-key="gameMode" aria-label="Game mode"></button>
+      </div>
+      <p class="hint" id="gameHint"></p>
+    </div>
+
     <div class="card" id="djCard">
       <div class="card-head"><h3>AI DJ</h3><span class="sub">experimental</span></div>
       <div class="row" style="min-height:44px">
@@ -743,7 +752,7 @@ const Demo = (function () {
   const st = {
     running: true, scene: '', section: 'Groove', version: '2.4 demo',
     config: {
-      outputMode: 'DDP', autoShow: true, showStyle: 'CONCERT', allowStrobe: true, autoZones: true, zoneLayout: 'WHOLE', effect2: '',
+      outputMode: 'DDP', gameMode: false, autoShow: true, showStyle: 'CONCERT', allowStrobe: true, autoZones: true, zoneLayout: 'WHOLE', effect2: '',
       effect: 'SPECTRUM', palette: 'Sunset', mirror: true, flip: false, speed: 0.5, blur: 0.35, trails: 0.4,
       brightness: 0.8, sensitivity: 0.6, paletteShift: 0.2, richColors: true, delayMs: 180,
     },
@@ -1016,12 +1025,14 @@ function render() {
   const sec = S.section || '—';
   const pill = $('#sectionPill');
   const bpm = S.bpm ? ' · ' + S.bpm + ' BPM' : '';
-  pill.textContent = (c.outputMode === 'SOUND_SYNC' ? 'Sound Sync' : (c.autoShow ? sec : 'Manual')) + (running ? bpm : '');
+  pill.textContent = c.gameMode && c.outputMode !== 'SOUND_SYNC' ? 'Game mode'
+    : (c.outputMode === 'SOUND_SYNC' ? 'Sound Sync' : (c.autoShow ? sec : 'Manual')) + (running ? bpm : '');
   const sc = c.outputMode === 'SOUND_SYNC' ? '#5AB8FF' : c.autoShow ? (SECTION_COLOR[sec] || '#B57BFF') : '#8E95A5';
   pill.style.color = sc;
   pill.style.borderColor = sc + '55';
   pill.style.background = sc + '14';
   if (!liveScene) setScene(S.scene);
+  renderGame(S.gameLabel);
 
   // Segmented controls, switches, sliders
   $$('.seg[data-key]').forEach((seg) => {
@@ -1375,6 +1386,17 @@ function applyLive(L) {
     ledTarget.fill(0);
   }
   if (L.scene) { liveScene = L.scene; setScene(L.scene); }
+  if (L.gameLabel !== undefined) renderGame(L.gameLabel);
+}
+
+/** Game mode hint: what BeatBridge hears in the game right now. */
+function renderGame(label) {
+  const c = (S && S.config) || {};
+  const el = $('#gameHint');
+  if (!el) return;
+  if (!c.gameMode) { el.textContent = 'Console games: use a microphone near the TV. PC games: nothing to set up.'; return; }
+  if (!S.running) { el.textContent = 'On. Start the light show to begin.'; return; }
+  el.textContent = label ? 'Hearing: ' + label : 'Listening to the game…';
 }
 
 let lastFrame = 0;

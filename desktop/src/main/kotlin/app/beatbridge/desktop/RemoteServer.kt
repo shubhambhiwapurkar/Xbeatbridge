@@ -124,6 +124,7 @@ object RemoteServer {
             "palettes" to Palettes.all.map { p -> mapOf("name" to p.name, "colors" to p.argb.map { hex(it) }) },
             "styles" to ShowStyle.entries.map { mapOf("id" to it.name, "label" to it.label, "blurb" to it.blurb) },
             "layouts" to ZoneLayout.entries.map { mapOf("id" to it.name, "label" to it.label, "blurb" to it.blurb, "split" to it.split, "minLeds" to it.minLeds) },
+            "gameLabel" to (DesktopShow.runner?.gameLabel ?: ""),
             "bpm" to (l?.frame?.let { f -> if (f.tempoConfidence >= app.beatbridge.BeatTracker.CONFIDENT && f.bpm > 0f) Math.round(f.bpm) else 0 } ?: 0),
             "dj" to mapOf(
                 "enabled" to DesktopConfig.aiDj,
@@ -145,7 +146,7 @@ object RemoteServer {
             for (k in 0 until m) { val i = k * n / m; out[k * 3] = rgb[i * 3]; out[k * 3 + 1] = rgb[i * 3 + 1]; out[k * 3 + 2] = rgb[i * 3 + 2] }
             Base64.getEncoder().encodeToString(out)
         }
-        return mapOf("bands" to l.frame.bands.toList(), "beat" to l.frame.beat, "volume" to l.frame.volumeSmooth.toInt(), "rgb" to b64, "scene" to l.scene)
+        return mapOf("bands" to l.frame.bands.toList(), "beat" to l.frame.beat, "volume" to l.frame.volumeSmooth.toInt(), "rgb" to b64, "scene" to l.scene, "gameLabel" to (DesktopShow.runner?.gameLabel ?: ""))
     }
 
     private fun sendJson(ex: HttpExchange, v: Any?) = send(ex, 200, "application/json; charset=utf-8", MiniJson.stringify(v).toByteArray())

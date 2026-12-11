@@ -41,6 +41,14 @@ About 15 minutes. Tick what works and note anything odd. The two logs below help
    - [ ] Opening BeatBridge again brings back the same window instead of starting a second copy.
    - [ ] *Settings → Start with Windows*, then sign out and in: it's in the tray and the lights run.
 9. **Delay**: if lights and sound feel off, adjust *Delay* on Live (wired speakers ≈ 0–60 ms).
+10. **Game mode** (Live → *Game mode*; play a game or a gameplay video):
+   - [ ] Gunshots flash the strip.
+   - [ ] An explosion throws a fireball out from the centre.
+   - [ ] Driving: a speed bar follows the engine's revs; gear changes flash.
+   - [ ] A siren brings red/blue police lights.
+   - [ ] In-game music (radio, menus) switches to the music show; quiet scenes go calm.
+   - [ ] The line under the scene says what it hears ("Game · Driving · 62 %").
+   - [ ] The phone remote shows the *Game mode* switch and the same line.
 
 **Logs if something fails**:
 - `%APPDATA%\BeatBridge\bin\loopback.log` (audio capture)
@@ -71,3 +79,9 @@ About 15 minutes. Tick what works and note anything odd. The two logs below help
    - [ ] Colours, effects and presets work.
    - [ ] *WLED app* and *Settings* tabs show WLED's own pages.
 6. **Setup → BeatBridge on your PC → Find my PC**: [ ] it lists the PC and opens its remote.
+7. **Game mode** (Live → *Game mode*):
+   - [ ] Console game: Setup → *Listen to* → **Microphone** (or *Use the microphone* on the Game mode
+         card), phone near the TV. Gunshots flash, explosions burst, driving shows a speed bar that
+         follows the revs, sirens bring police lights.
+   - [ ] In-game radio/music switches to the music show; quiet scenes go calm.
+   - [ ] The line under the scene says what it hears ("Game · Driving · 62 %").

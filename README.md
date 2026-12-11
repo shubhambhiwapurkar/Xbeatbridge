@@ -145,6 +145,27 @@ effect glows on top of the first). Zones stay mirrored so the strip looks symmet
   that contrasts with the first (*Auto match*).
 - Each layout needs enough LEDs per zone (Four zones: 80+). Shorter strips use a simpler split.
 
+### Game mode (experimental)
+
+Turn on **Game mode** on Live (phone, PC or the phone remote) and the lights follow the game
+instead of a song. BeatBridge works out what's happening from the sound alone and switches on
+the fly:
+
+- **Gunshots** flash the strip; **explosions** throw a fireball out from the centre.
+- **Engines**: when it hears a car or bike, a speed bar follows the revs, with a flash on gear changes.
+- **Sirens** bring red and blue police lights.
+- **In-game music** (radio, menus, cutscenes) gets the normal music show.
+- **Quiet scenes** (exploring, dialogue) get a calm, slow look.
+
+Where the sound comes from:
+- **PC games**: nothing to set up. BeatBridge hears what the PC plays.
+- **Consoles (PS5, Xbox, Switch)**: on the phone, Setup → *Listen to* → **Microphone**, and put the
+  phone near the TV or speakers. On the PC, pick a microphone under Settings → *Listen to*.
+- **Games on the phone**: *Phone audio* works (some games block audio capture; then use the microphone).
+
+Game mode needs BeatBridge's own effects (*Lights by → Phone/PC effects*, DDP): WLED's built-in
+effects can't show a gunshot or a speed bar.
+
 ## Troubleshooting
 
 - **Windows, "No speakers or headphones found":** capture follows the default output device.

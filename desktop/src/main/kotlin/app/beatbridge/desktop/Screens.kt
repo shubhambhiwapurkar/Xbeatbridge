@@ -84,7 +84,8 @@ fun LiveScreen(version: Int, bump: () -> Unit) {
                 if (running) live?.scene?.ifEmpty { "Listening…" } ?: "Listening…" else "Show stopped",
                 color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold,
             )
-            val tempo = live?.frame?.takeIf { running }?.let { f ->
+            val tempo = if (cfg.gameMode && running) DesktopShow.runner?.gameLabel?.let { if (it.isEmpty()) "Game mode · listening…" else "Game · $it" }.orEmpty()
+            else live?.frame?.takeIf { running }?.let { f ->
                 val bpm = if (f.tempoConfidence >= BeatTracker.CONFIDENT && f.bpm > 0f) "${f.bpm.roundToInt()} BPM" else ""
                 val section = if (cfg.autoShow && cfg.outputMode == OutputMode.DDP) DesktopShow.runner?.director?.section?.label.orEmpty() else ""
                 listOf(bpm, section).filter { it.isNotEmpty() }.joinToString(" · ")
@@ -115,6 +116,26 @@ fun LiveScreen(version: Int, bump: () -> Unit) {
                 ToggleRow("Split long strips into zones", "Runs two effects at once on different parts of the strip, and joins them back up on the drop", cfg.autoZones) {
                     cfg.autoZones = it; changed(bump)
                 }
+            }
+        }
+
+        Card(
+            title = "Game mode (experimental)",
+            subtitle = "The lights react to the game: gunshots flash, explosions burst, engines drive a speed bar, sirens bring police lights, and in-game music gets the music show.",
+        ) {
+            ToggleRow("Game mode", "BeatBridge works out what's happening from the game's sound, on the fly", cfg.gameMode) {
+                cfg.gameMode = it; changed(bump)
+            }
+            if (cfg.gameMode) {
+                SmallText(
+                    "PC games: nothing to set up, BeatBridge hears what the PC plays. Console (PS5, Xbox, Switch): " +
+                        "pick a microphone under Settings → Listen to and put it near the TV or speakers.",
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                if (cfg.outputMode != OutputMode.DDP) SmallText(
+                    "Game mode needs \"BeatBridge effects (DDP)\" below: WLED's own effects can't show gunshots or a speed bar.",
+                    color = C.peak, modifier = Modifier.padding(top = 6.dp),
+                )
             }
         }
 

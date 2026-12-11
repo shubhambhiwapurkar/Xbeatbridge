@@ -111,7 +111,8 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         spectrum.update(frame)
         if (rgb != null) { lastPreviewPixels = rgb.size / 3; strip.update(rgb, lastPreviewPixels) } else strip.clear()
         sceneText.text = scene
-        tempoText.text = tempoLabel(frame)
+        tempoText.text = if (Settings.gameMode) AudioService.runner?.gameLabel?.let { if (it.isEmpty()) "Game mode · listening…" else "Game · $it" }.orEmpty()
+                         else tempoLabel(frame)
     }
 
     /** "128 BPM · Groove" while the tempo is clear; the section only in Auto Show. */
@@ -288,6 +289,34 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
             show.addView(row)
         }
         d.addView(show)
+
+        // Game mode
+        val game = card()
+        game.addView(toggleRow(
+            "🎮  Game mode (experimental)",
+            "The lights react to the game: gunshots flash, explosions burst, engines drive a speed bar, " +
+                "sirens bring police lights, and in-game music gets the music show.",
+            Settings.gameMode,
+        ) { Settings.gameMode = it; save(); renderLiveDynamic() })
+        if (Settings.gameMode) {
+            game.addView(text(
+                if (Settings.source == AudioSource.MICROPHONE)
+                    "Listening through the microphone: put the phone near the TV or speakers."
+                else
+                    "Playing on a console (PS5, Xbox, Switch)? Set Setup → Listen to → Microphone and put the phone near " +
+                        "the TV or speakers. For games on this phone, Phone audio works.",
+                12.5f, UiColors.dim,
+            ).apply { setPadding(0, dp(4), 0, 0) })
+            if (Settings.source != AudioSource.MICROPHONE) game.addView(pillButton("Use the microphone", false) {
+                Settings.source = AudioSource.MICROPHONE; save(); renderAll()
+                if (AudioService.running) toast("Stop and start the show to switch to the microphone")
+            }, topMargin(10))
+            if (Settings.outputMode != OutputMode.DDP) game.addView(text(
+                "Game mode needs \"Phone effects\" (below): WLED's own effects can't show gunshots or a speed bar.",
+                12.5f, UiColors.peak,
+            ).apply { setPadding(0, dp(8), 0, 0) })
+        }
+        d.addView(game)
 
         // Who draws the effects
         val out = card()
