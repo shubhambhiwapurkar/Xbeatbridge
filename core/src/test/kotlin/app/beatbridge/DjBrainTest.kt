@@ -53,6 +53,21 @@ class DjBrainTest {
         assertTrue(DjBrain.parseCommand("what is the weather") is DjCommand.Unknown)
     }
 
+    @Test fun rulesAndModelPickEffects() {
+        assertTrue("STROBE_CHASE" in DjBrain.forTrack(Track("Acid Techno Session"), 0.6f).effects)
+        assertTrue("LAVA" in DjBrain.forTrack(Track("lofi beats to study to"), 0.3f).effects)
+        assertTrue("FIRE" in DjBrain.forTrack(Track("Enter Sandman", "Metallica", "Metal Classics"), 0.6f).effects)
+        // A chill keyword on a pounding track: effects follow the style the audio chose.
+        val loud = DjBrain.forTrack(Track("Piano Anthem"), 0.9f)
+        assertTrue(loud.effects.none { it == "LAVA" || it == "BREATHE" })
+        for (e in DjBrain.forTrack(Track("Untitled"), 0.5f).effects) Effect.valueOf(e)
+        val d = DjBrain.parseAnswer("{\"style\":\"party\",\"palettes\":[\"Candy\"],\"effects\":[\"fireworks\",\"Beat chase\",\"nope\",\"strobe_chase\"]}")!!
+        assertEquals(listOf("FIREWORKS", "CHASE", "STROBE_CHASE"), d.effects)
+        val p = DjBrain.prompt(Track("Song", "Artist"), 0.5f, bpm = 128f)
+        assertTrue(p.contains("128 BPM") && p.contains("fireworks") && p.contains("\"effects\""))
+        assertTrue("prompt length ${p.length}", p.length < 1400)
+    }
+
     @Test fun djPalettesSteerAutoShow() {
         val d = ShowDirector(3)
         d.preferredPalettes = listOf("Toxic")

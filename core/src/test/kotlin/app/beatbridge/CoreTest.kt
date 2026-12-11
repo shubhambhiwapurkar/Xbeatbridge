@@ -210,7 +210,8 @@ class CoreTest {
         var changes = 0
         val seen = HashSet<Section>()
         for (f in frames(a, signal, 64f)) {
-            if (d.update(f, 1024f / rate) != null) changes++
+            val c = d.update(f, 1024f / rate)
+            if (c != null && !c.variation) changes++
             seen += d.section
         }
         assertTrue("sections $seen", Section.DROP !in seen && Section.BREAKDOWN !in seen)

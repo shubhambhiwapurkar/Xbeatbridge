@@ -13,6 +13,8 @@ data class DjDecision(
     /** Songs the DJ would play next ("Artist - Title"), if it has ideas. */
     val nextSongs: List<String> = emptyList(),
     val fromAi: Boolean = false,
+    /** Effects that suit the song (Effect names); Auto Show favours them. */
+    val effects: List<String> = emptyList(),
 )
 
 /** A spoken or typed command for the DJ. */
@@ -40,36 +42,46 @@ sealed class DjCommand {
  * [parseAnswer] turns its reply into a [DjDecision]; anything it gets wrong falls back here.
  */
 object DjBrain {
-    private class Rule(val words: List<String>, val style: ShowStyle, val palettes: List<String>, val why: String)
+    private class Rule(
+        val words: List<String>, val style: ShowStyle, val palettes: List<String>, val why: String,
+        val effects: List<Effect> = emptyList(),
+    )
+
+    private val chillFx = listOf(Effect.LAVA, Effect.BREATHE, Effect.AURORA, Effect.WAVELENGTH, Effect.PLASMA)
+    private val clubFx = listOf(Effect.STROBE_CHASE, Effect.GLITCH, Effect.SHOCKWAVE, Effect.CHASE)
+    private val festivalFx = listOf(Effect.HEARTBEAT, Effect.FIREWORKS, Effect.COMETS, Effect.KALEIDO)
+    private val rockFx = listOf(Effect.FIRE, Effect.DRUMS, Effect.POWER, Effect.METEORS)
+    private val hipHopFx = listOf(Effect.DRUMS, Effect.HEARTBEAT, Effect.PULSE, Effect.BANDS)
+    private val popFx = listOf(Effect.CHASE, Effect.KALEIDO, Effect.RIPPLES, Effect.SPARKLE)
 
     // Order matters: the first matching rule wins. Words are matched on word boundaries.
     private val rules = listOf(
         Rule(listOf("lofi", "lo-fi", "chillhop", "sleep", "rain sounds", "study", "ambient", "meditation", "spa", "acoustic", "unplugged", "piano"),
-            ShowStyle.CHILL, listOf("Ocean", "Deep sea", "Aurora", "Warm white"), "calm, slow song"),
+            ShowStyle.CHILL, listOf("Ocean", "Deep sea", "Aurora", "Warm white"), "calm, slow song", chillFx),
         Rule(listOf("jazz", "soul", "blues", "bossa", "r&b", "rnb", "neo soul", "candle", "romantic", "love song"),
-            ShowStyle.CHILL, listOf("Gold", "Warm white", "Lava", "Sunset"), "warm, smooth sound"),
+            ShowStyle.CHILL, listOf("Gold", "Warm white", "Lava", "Sunset"), "warm, smooth sound", listOf(Effect.LAVA, Effect.BREATHE, Effect.PITCH, Effect.WAVELENGTH)),
         Rule(listOf("techno", "hardstyle", "dubstep", "drum and bass", "dnb", "trance", "psytrance", "rave", "bass house", "hard dance", "industrial"),
-            ShowStyle.CLUB, listOf("Neon", "Ice", "Toxic", "Cyberpunk"), "club music: hard cuts and strobes"),
+            ShowStyle.CLUB, listOf("Neon", "Ice", "Toxic", "Cyberpunk"), "club music: hard cuts and strobes", clubFx),
         Rule(listOf("edm", "house", "remix", "mix", "festival", "drop", "big room", "electro", "tomorrowland", "ultra"),
-            ShowStyle.CONCERT, listOf("Neon", "Cyberpunk", "Party", "Ice"), "festival energy: builds and drops"),
+            ShowStyle.CONCERT, listOf("Neon", "Cyberpunk", "Party", "Ice"), "festival energy: builds and drops", festivalFx),
         Rule(listOf("metal", "rock", "punk", "grunge", "hardcore", "metalcore"),
-            ShowStyle.CONCERT, listOf("Fire", "Blood moon", "Lava"), "rock show: fire and red"),
+            ShowStyle.CONCERT, listOf("Fire", "Blood moon", "Lava"), "rock show: fire and red", rockFx),
         Rule(listOf("synthwave", "retrowave", "vaporwave", "outrun", "80s", "city pop"),
-            ShowStyle.PARTY, listOf("Vaporwave", "Cyberpunk", "Sunset"), "retro synth colours"),
+            ShowStyle.PARTY, listOf("Vaporwave", "Cyberpunk", "Sunset"), "retro synth colours", listOf(Effect.SCANNER, Effect.MARCHING, Effect.CENTRE, Effect.WATERFALL)),
         Rule(listOf("christmas", "xmas", "holiday", "jingle", "santa"),
-            ShowStyle.PARTY, listOf("Forest", "Blood moon", "Gold"), "holiday colours"),
+            ShowStyle.PARTY, listOf("Forest", "Blood moon", "Gold"), "holiday colours", listOf(Effect.STARFIELD, Effect.SPARKLE, Effect.FIREWORKS)),
         Rule(listOf("bollywood", "bhangra", "punjabi", "desi", "garba", "dandiya", "latin", "reggaeton", "salsa", "afrobeat", "afrobeats", "k-pop", "kpop", "j-pop"),
-            ShowStyle.PARTY, listOf("Party", "Rainbow", "Candy", "Gold"), "dance party colours"),
+            ShowStyle.PARTY, listOf("Party", "Rainbow", "Candy", "Gold"), "dance party colours", popFx + Effect.FIREWORKS),
         Rule(listOf("hip hop", "hip-hop", "rap", "trap", "drill", "grime"),
-            ShowStyle.CLUB, listOf("Blood moon", "Gold", "Cyberpunk", "Neon"), "heavy beats"),
+            ShowStyle.CLUB, listOf("Blood moon", "Gold", "Cyberpunk", "Neon"), "heavy beats", hipHopFx),
         Rule(listOf("pop", "dance", "party", "summer", "disco", "funk"),
-            ShowStyle.PARTY, listOf("Candy", "Party", "Rainbow", "Sunset"), "bright pop colours"),
-        Rule(listOf("ocean", "sea", "wave", "blue", "rain", "water"), ShowStyle.CHILL, listOf("Ocean", "Deep sea", "Ice"), "a song about water"),
-        Rule(listOf("fire", "flame", "burn", "hell", "inferno"), ShowStyle.CONCERT, listOf("Fire", "Lava", "Blood moon"), "a song about fire"),
-        Rule(listOf("night", "midnight", "moon", "dark", "neon"), ShowStyle.CLUB, listOf("Deep sea", "Neon", "Cyberpunk"), "night-time mood"),
-        Rule(listOf("sun", "sunset", "sunrise", "golden", "gold"), ShowStyle.PARTY, listOf("Sunset", "Gold"), "sunny mood"),
-        Rule(listOf("forest", "green", "jungle", "nature"), ShowStyle.CHILL, listOf("Forest", "Aurora"), "green and natural"),
-        Rule(listOf("ice", "snow", "winter", "frozen", "cold"), ShowStyle.CHILL, listOf("Ice", "Ocean"), "icy colours"),
+            ShowStyle.PARTY, listOf("Candy", "Party", "Rainbow", "Sunset"), "bright pop colours", popFx),
+        Rule(listOf("ocean", "sea", "wave", "blue", "rain", "water"), ShowStyle.CHILL, listOf("Ocean", "Deep sea", "Ice"), "a song about water", listOf(Effect.RIPPLES, Effect.WAVELENGTH, Effect.RAIN)),
+        Rule(listOf("fire", "flame", "burn", "hell", "inferno"), ShowStyle.CONCERT, listOf("Fire", "Lava", "Blood moon"), "a song about fire", listOf(Effect.FIRE, Effect.FIREWORKS)),
+        Rule(listOf("night", "midnight", "moon", "dark", "neon"), ShowStyle.CLUB, listOf("Deep sea", "Neon", "Cyberpunk"), "night-time mood", listOf(Effect.STARFIELD, Effect.SCANNER, Effect.COMETS)),
+        Rule(listOf("sun", "sunset", "sunrise", "golden", "gold"), ShowStyle.PARTY, listOf("Sunset", "Gold"), "sunny mood", listOf(Effect.FLOW, Effect.KALEIDO, Effect.BREATHE)),
+        Rule(listOf("forest", "green", "jungle", "nature"), ShowStyle.CHILL, listOf("Forest", "Aurora"), "green and natural", listOf(Effect.AURORA, Effect.LAVA, Effect.RAIN)),
+        Rule(listOf("ice", "snow", "winter", "frozen", "cold"), ShowStyle.CHILL, listOf("Ice", "Ocean"), "icy colours", listOf(Effect.STARFIELD, Effect.AURORA, Effect.SPARKLE)),
     )
 
     /** Picks a look for [track]. [energy] is 0–1: how loud/busy the music has been recently. */
@@ -83,24 +95,39 @@ object DjBrain {
                 rule.style != ShowStyle.CHILL && energy < 0.2f -> ShowStyle.CHILL
                 else -> rule.style
             }
-            return DjDecision(style, rule.palettes, rule.why)
+            // Effects follow the style the audio settled on, so a pounding "piano" track doesn't get lava lamps.
+            val fx = if (style == rule.style) rule.effects else effectsFor(style)
+            return DjDecision(style, rule.palettes, rule.why, effects = fx.map { it.name })
         }
         return when {
-            energy > 0.7f -> DjDecision(ShowStyle.CONCERT, listOf("Neon", "Party", "Cyberpunk"), "high-energy song")
-            energy > 0.45f -> DjDecision(ShowStyle.PARTY, listOf("Sunset", "Candy", "Vaporwave", "Aurora"), "upbeat song")
-            else -> DjDecision(ShowStyle.CHILL, listOf("Aurora", "Ocean", "Lava"), "mellow song")
+            energy > 0.7f -> DjDecision(ShowStyle.CONCERT, listOf("Neon", "Party", "Cyberpunk"), "high-energy song", effects = festivalFx.map { it.name })
+            energy > 0.45f -> DjDecision(ShowStyle.PARTY, listOf("Sunset", "Candy", "Vaporwave", "Aurora"), "upbeat song", effects = popFx.map { it.name })
+            else -> DjDecision(ShowStyle.CHILL, listOf("Aurora", "Ocean", "Lava"), "mellow song", effects = chillFx.map { it.name })
         }
     }
 
-    /** The question for an on-device language model. Short: Gemini Nano has a ~4k token window. */
-    fun prompt(track: Track, energy: Float, previous: List<String> = emptyList()): String = buildString {
+    private fun effectsFor(style: ShowStyle) = when (style) {
+        ShowStyle.CHILL -> chillFx
+        ShowStyle.CLUB -> clubFx
+        ShowStyle.CONCERT -> festivalFx
+        ShowStyle.PARTY -> popFx
+    }
+
+    /**
+     * The question for an on-device language model. Short (~300 tokens): Gemini Nano has a
+     * ~4k token window and the backup models are small. [bpm] is the measured tempo (0 = unknown).
+     */
+    fun prompt(track: Track, energy: Float, previous: List<String> = emptyList(), bpm: Float = 0f): String = buildString {
         append("You are a lighting DJ for LED strips. Song: \"${track.title}\"")
         if (track.artist.isNotBlank()) append(" by ${track.artist}")
-        append(". Measured energy ${"%.1f".format(java.util.Locale.US, energy)} (0 calm .. 1 intense).\n")
+        append(". Measured energy ${"%.1f".format(java.util.Locale.US, energy)} (0 calm .. 1 intense)")
+        if (bpm > 0f) append(", tempo ${bpm.toInt()} BPM")
+        append(".\n")
         append("Styles: ${ShowStyle.entries.joinToString { it.name.lowercase() }}.\n")
         append("Palettes: ${Palettes.all.joinToString { it.name }}.\n")
+        append("Effects: ${Effect.entries.joinToString { it.name.lowercase() }}.\n")
         if (previous.isNotEmpty()) append("Recently played: ${previous.takeLast(5).joinToString("; ")}.\n")
-        append("Reply with JSON only: {\"style\":\"...\",\"palettes\":[\"...\",\"...\"],\"reason\":\"max 8 words\",\"next\":[\"Artist - Title\",\"Artist - Title\"]}")
+        append("Reply with JSON only: {\"style\":\"...\",\"palettes\":[\"...\",\"...\"],\"effects\":[\"...\",\"...\",\"...\"],\"reason\":\"max 8 words\",\"next\":[\"Artist - Title\",\"Artist - Title\"]}")
     }
 
     /** Parses the model's JSON reply; tolerant of code fences and chatter around it. Null if unusable. */
@@ -113,8 +140,13 @@ object DjBrain {
             Palettes.all.firstOrNull { it.name.equals(n?.toString()?.trim(), true) }?.name
         }.distinct()
         val next = (m["next"] as? List<*>).orEmpty().mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.length in 3..80 } }.take(3)
+        val fx = (m["effects"] as? List<*>).orEmpty().mapNotNull { n ->
+            val q = n?.toString()?.trim().orEmpty().replace(' ', '_')
+            Effect.entries.firstOrNull { it.name.equals(q, true) || it.label.replace(' ', '_').equals(q, true) }?.name
+        }.distinct().take(5)
         val reason = m["reason"]?.toString()?.take(60).orEmpty().ifBlank { "picked by on-device AI" }
-        return DjDecision(style, pals.ifEmpty { forTrackPalettes(style) }, reason, next, fromAi = true)
+        return DjDecision(style, pals.ifEmpty { forTrackPalettes(style) }, reason, next, fromAi = true,
+            effects = fx.ifEmpty { effectsFor(style).map { it.name } })
     }
 
     private fun forTrackPalettes(style: ShowStyle) = style.palettes.take(3)
