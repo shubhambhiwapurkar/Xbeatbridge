@@ -46,12 +46,20 @@ open class ShowConfig {
     @Volatile var richColors = true
     @Volatile var paletteShift = 0f
 
+    /** Auto Show may split long strips into zones running different effects. */
+    @Volatile var autoZones = true
+    /** Manual mode: zone layout and second effect (null = BeatBridge picks a matching one). */
+    @Volatile var zoneLayout = ZoneLayout.WHOLE
+    @Volatile var effect2: Effect? = null
+
     @Volatile var wledFx = -1
     @Volatile var wledPal = -1
 
     @Volatile var batterySaver = false
     /** Set by the AI DJ for the current song (not saved): Auto Show favours these palettes. */
     @Volatile var djPalettes: List<String> = emptyList()
+    /** Set by the AI DJ for the current song (not saved): Auto Show favours these effects (Effect names). */
+    @Volatile var djEffects: List<String> = emptyList()
 
     fun speedMultiplier() = 0.25f + speed * speed * 2.25f
 
@@ -89,6 +97,9 @@ open class ShowConfig {
         "trails" to trails,
         "richColors" to richColors,
         "paletteShift" to paletteShift,
+        "autoZones" to autoZones,
+        "zoneLayout" to zoneLayout.name,
+        "effect2" to (effect2?.name ?: ""),
         "wledFx" to wledFx,
         "wledPal" to wledPal,
         "batterySaver" to batterySaver,
@@ -115,6 +126,9 @@ open class ShowConfig {
                 "trails" -> trails = unit(v)
                 "richColors" -> richColors = bool(v)
                 "paletteShift" -> paletteShift = unit(v)
+                "autoZones" -> autoZones = bool(v)
+                "zoneLayout" -> zoneLayout = ZoneLayout.valueOf(v.toString())
+                "effect2" -> effect2 = v?.toString()?.takeIf { it.isNotBlank() }?.let { Effect.valueOf(it) }
                 "wledFx" -> wledFx = num(v).toInt()
                 "wledPal" -> wledPal = num(v).toInt()
                 "batterySaver" -> batterySaver = bool(v)

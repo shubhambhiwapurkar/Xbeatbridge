@@ -46,6 +46,14 @@ class SceneChange(
     val energy: Energy,
     val flash: Float,
     val reason: String,
+    /** The full look (zones, second effect). Defaults to [effect] on the whole strip. */
+    val look: Look = Look.single(effect, palette),
+    /** Drum layer to run on top; null = keep the current one. */
+    val accent: Accent? = null,
+    /** Fire a colour burst from the centre (drops). */
+    val burst: Boolean = false,
+    /** A small change inside a phrase (palette, accent, zones) rather than a new scene. */
+    val variation: Boolean = false,
 )
 
 /**
@@ -67,6 +75,15 @@ class ShowDirector(seed: Long = System.nanoTime()) {
     var strobeHz = 8f; private set
     var speed = 1f; private set
     var beatsPerSecond = 2f; private set
+    /** Build-up "chop": 0 = off, 1 = zones blink fully; [chopRate] = blinks per beat (1, 2, 4). */
+    var chop = 0f; private set
+    var chopRate = 2f; private set
+    /** 0..1 master level the lights should fade to (1 = normal, ~0.05 = blackout before a drop). */
+    var dim = 1f; private set
+    /** Effects the AI DJ prefers for this song (Effect names); favoured when picking scenes. */
+    var preferredEffects: List<String> = emptyList()
+    /** Whether Auto Show may split the strip into zones. */
+    var allowZones = true
 
     private val rnd = java.util.Random(seed)
     private var fast = 0f

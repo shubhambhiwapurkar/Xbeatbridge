@@ -1,0 +1,120 @@
+package app.beatbridge
+
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.sin
+
+/**
+ * A tiny drum machine for tests: renders kicks, snares, hi-hats, crashes, bass and pads at
+ * known times, so the analyser's tempo, beat and drum detection can be checked against the
+ * truth. Deterministic (fixed noise seed).
+ */
+class Synth(val rate: Int = 48000, seconds: Float) {
+    val out = FloatArray((rate * seconds).toInt())
+    private val rnd = java.util.Random(42)
+
+    // Pitch sweeps 150 → 50 Hz: phase is the integral of 50 + 100·e^(−x/0.03).
+    fun kick(t: Float, amp: Float = 0.8f) = hit(t, 0.35f) { x ->
+        amp * exp(-x / 0.12f) * sin(2 * PI * (50f * x + 3f * (1 - exp(-x / 0.03f)))).toFloat()
+    }
+
+    fun snare(t: Float, amp: Float = 0.5f) {
+        var lp = 0f
+        hit(t, 0.25f) { x ->
+            val n = rnd.nextFloat() * 2 - 1
+            lp += (n - lp) * 0.5f                                    // gentle low-pass: energy 1–8 kHz
+            amp * exp(-x / 0.07f) * (0.8f * lp + 0.4f * sin(2 * PI * 190 * x).toFloat())
+        }
+    }
+
+    fun hat(t: Float, amp: Float = 0.22f) {
+        var p1 = 0f; var p2 = 0f
+        hit(t, 0.06f) { x ->
+            val n = rnd.nextFloat() * 2 - 1
+            val h = n - 2 * p1 + p2                                  // second difference: high-pass
+            p2 = p1; p1 = n
+            amp * 0.4f * exp(-x / 0.02f) * h
+        }
+    }
+
+    fun crash(t: Float, amp: Float = 0.3f) {
+        var p1 = 0f
+        hit(t, 1.5f) { x -> val n = rnd.nextFloat() * 2 - 1; val h = n - p1; p1 = n; amp * exp(-x / 0.5f) * h }
+    }
+
+    /** Sustained tone (bass line or pad) from [t] for [len] seconds. */
+    fun tone(t: Float, len: Float, hz: Float, amp: Float) = hit(t, len) { x ->
+        val env = minOf(1f, x / 0.01f) * minOf(1f, (len - x) / 0.05f).coerceAtLeast(0f)
+        amp * env * sin(2 * PI * hz * x).toFloat()
+    }
+
+    /** White noise rising from [amp0] to [amp1] with a brightening filter (a build-up riser). */
+    fun riser(t: Float, len: Float, amp0: Float, amp1: Float) {
+        var a = 0f; var b = 0f; var c = 0f
+        hit(t, len) { x ->
+            val p = x / len
+            val k = 0.01f + 0.89f * p * p                            // filter opens up
+            a += (rnd.nextFloat() * 2 - 1 - a) * k; b += (a - b) * k; c += (b - c) * k
+            (amp0 + (amp1 - amp0) * p) * c / (0.3f + 0.7f * k)
+        }
+    }
+
+    private inline fun hit(t: Float, len: Float, f: (Float) -> Float) {
+        val s0 = (t * rate).toInt()
+        val n = (len * rate).toInt()
+        for (i in 0 until n) {
+            val j = s0 + i
+            if (j < 0 || j >= out.size) continue
+            out[j] += f(i.toFloat() / rate)
+        }
+    }
+
+    /** Runs the analyser over the whole buffer in 10 ms blocks; returns frames with their time in seconds. */
+    fun analyse(a: AudioAnalyzer = AudioAnalyzer(rate)): List<Pair<Float, AudioFrame>> {
+        val res = ArrayList<Pair<Float, AudioFrame>>()
+        val block = rate / 100
+        var i = 0
+        while (i < out.size) {
+            val c = minOf(block, out.size - i)
+            val end = i + c
+            a.process(out, i, c, end.toLong() * 1_000_000_000L / rate) { f -> res += f.timeNanos / 1e9f to f }
+            i = end
+        }
+        return res
+    }
+
+    companion object {
+        /** Four-on-the-floor: kick every beat, snare/clap on 2 and 4, open hats on the off-beats. */
+        fun house(bpm: Float, seconds: Float, rate: Int = 48000): Pair<Synth, Map<String, List<Float>>> {
+            val s = Synth(rate, seconds)
+            val beat = 60f / bpm
+            val kicks = ArrayList<Float>(); val snares = ArrayList<Float>(); val hats = ArrayList<Float>()
+            var b = 0
+            var t = 0.5f
+            while (t < seconds - 0.5f) {
+                s.kick(t); kicks += t
+                if (b % 2 == 1) { s.snare(t); snares += t }
+                s.hat(t + beat / 2); hats += t + beat / 2
+                s.tone(t, beat * 0.45f, 55f, 0.25f)
+                b++; t += beat
+            }
+            return s to mapOf("kick" to kicks, "snare" to snares, "hat" to hats)
+        }
+
+        /** Rock/pop beat: kick on 1 and 3, snare on 2 and 4, closed hats on 8ths, a crash every 4 bars. */
+        fun rock(bpm: Float, seconds: Float, rate: Int = 48000): Pair<Synth, Map<String, List<Float>>> {
+            val s = Synth(rate, seconds)
+            val beat = 60f / bpm
+            val kicks = ArrayList<Float>(); val snares = ArrayList<Float>(); val bars = ArrayList<Float>()
+            var b = 0
+            var t = 0.5f
+            while (t < seconds - 0.5f) {
+                if (b % 4 == 0) { bars += t; if (b % 16 == 0) s.crash(t); s.tone(t, beat * 1.9f, 82f, 0.2f) }
+                if (b % 2 == 0) { s.kick(t); kicks += t } else { s.snare(t); snares += t }
+                s.hat(t, 0.15f); s.hat(t + beat / 2, 0.12f)
+                b++; t += beat
+            }
+            return s to mapOf("kick" to kicks, "snare" to snares, "bar" to bars)
+        }
+    }
+}

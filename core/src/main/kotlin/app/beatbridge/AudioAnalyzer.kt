@@ -3,6 +3,7 @@ package app.beatbridge
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.log2
 import kotlin.math.max
@@ -27,6 +28,20 @@ class AudioFrame(
     val bass: Float,              // 0..1 convenience values for the phone-side effects
     val mid: Float,
     val high: Float,
+    /** Drum hits on this frame, 0 = none, else strength 0.1..1 (kick 40–150 Hz, snare/clap 1.5–5 kHz, hi-hat 7–15 kHz). */
+    val kick: Float = 0f,
+    val snare: Float = 0f,
+    val hat: Float = 0f,
+    /** Tempo from [BeatTracker]; trust it only when [tempoConfidence] ≥ [BeatTracker.CONFIDENT]. */
+    val bpm: Float = 0f,
+    val tempoConfidence: Float = 0f,
+    /** 0..1 fraction of the current beat that has passed. */
+    val beatPhase: Float = 0f,
+    /** 0..3 beat within the bar; [downbeat] is true on the frame beat 1 lands. */
+    val beatInBar: Int = 0,
+    val downbeat: Boolean = false,
+    /** 0..1 spectral brightness (centroid, 300 Hz → 5 kHz on a log scale): rises in filter sweeps and build-ups. */
+    val brightness: Float = 0.5f,
 ) {
     companion object {
         val SILENT = AudioFrame(0, IntArray(16), 0f, 0f, false, 1f, 0f, 0f, 0f, 0f)
@@ -86,6 +101,21 @@ class AudioAnalyzer(
     private var lastBeatNanos = 0L
     private var bassLoBin = 0
     private var bassHiBin = 0
+
+    // Drum onsets and the beat clock.
+    private val logMag = FloatArray(fftSize / 2)
+    private val prevLog = FloatArray(fftSize / 2)
+    private val kickCh = OnsetChannel(1.5f, 150_000_000L, 0.15f)
+    private val snareCh = OnsetChannel(1.6f, 120_000_000L, 0.3f)
+    private val hatCh = OnsetChannel(1.4f, 60_000_000L, 0.12f)
+    private val tracker = BeatTracker(sampleRate.toFloat() / hopSize)
+    private var brightSmooth = 0.5f
+    private var rawBeatCount = 0
+    private fun bin(hz: Float) = (hz / binHz).toInt().coerceIn(1, fftSize / 2 - 1)
+    private val allLo = bin(30f); private val allHi = bin(10000f)
+    private val kickLo = bin(40f); private val kickHi = bin(150f)
+    private val snLo = bin(1500f); private val snHi = bin(5000f)
+    private val hatLo = bin(7000f); private val hatHi = bin(15000f)
 
     // Normalised bass/mid/high for the phone-side effects.
     private var bassPeak = 1e-6f
@@ -205,7 +235,43 @@ class AudioAnalyzer(
         val threshold = mean + (2.0f - sensitivity) * sd
         val beat = !silent && flux > threshold && flux > 1e-4f &&
             timeNanos - lastBeatNanos > 250_000_000L && vol > 0.15f
-        if (beat) lastBeatNanos = timeNanos
+        if (beat) { lastBeatNanos = timeNanos; rawBeatCount++ }
+
+        // ---- drums: log-compressed spectral flux per range (Böck & Widmer 2013) ------------
+        for (k in 1 until fftSize / 2) logMag[k] = ln(1f + 1000f * mag[k])
+        fun logFlux(lo: Int, hi: Int): Float {
+            var s = 0f
+            for (k in lo..hi) { val d = logMag[k] - prevLog[k]; if (d > 0) s += d }
+            return s
+        }
+        val allFlux = logFlux(allLo, allHi)
+        val kickFlux = logFlux(kickLo, kickHi)
+        val snareFlux = logFlux(snLo, snHi)
+        val hatFlux = logFlux(hatLo, hatHi)
+        System.arraycopy(logMag, 0, prevLog, 0, logMag.size)
+        val open = !silent && vol > 0.08f
+        val kick = kickCh.feed(kickFlux, timeNanos, open)
+        val hatHit = hatCh.feed(hatFlux, timeNanos, open)
+        // A hi-hat also leaks into the snare range; a snare is only a snare if the mid range
+        // jumps at least as much (relative to its own loudest hits) as the top range does.
+        var snare = snareCh.feed(snareFlux, timeNanos, open)
+        if (snare > 0f && snare < 0.8f * hatCh.relative(hatFlux)) snare = 0f
+        val hat = if (snare > 0f) 0f else hatHit                 // a snare's sizzle is not a hi-hat
+
+        // ---- tempo, beat clock and bars ---------------------------------------------------
+        val tick = tracker.push(allFlux, kickFlux, snareFlux, hatFlux, flux, open)
+        val locked = tracker.confident
+        val outBeat = if (locked) tick else beat
+        val beatInBar = if (locked) tracker.beatInBar else rawBeatCount % 4
+
+        // ---- brightness: spectral centroid ---------------------------------------------------
+        var wSum = 0f; var mSum = 0f
+        for (k in bin(100f)..bin(12000f)) { wSum += mag[k] * k; mSum += mag[k] }
+        if (mSum > 1e-7f && !silent) {
+            val centroidHz = wSum / mSum * binHz
+            val b = (ln(centroidHz.coerceIn(300f, 5000f) / 300f) / ln(5000f / 300f))
+            brightSmooth += (b - brightSmooth) * 0.15f
+        }
 
         // ---- bass / mid / high, each 0..1 against its own decaying peak ----------------
         fun range(lo: Int, hi: Int): Float { var s = 0f; for (b in lo..hi) s += smoothBands[b]; return s / (hi - lo + 1) }
@@ -219,16 +285,59 @@ class AudioAnalyzer(
             bands = bands,
             volumeRaw = volumeRaw,
             volumeSmooth = volSmooth,
-            beat = beat,
+            beat = outBeat,
             majorPeakHz = majorPeakHz,
             peakMagnitude = peakMagnitude,
             bass = (bassRaw / bassPeak).coerceIn(0f, 1f),
             mid = (midRaw / midPeak).coerceIn(0f, 1f),
             high = (highRaw / highPeak).coerceIn(0f, 1f),
+            kick = kick,
+            snare = snare,
+            hat = hat,
+            bpm = tracker.bpm,
+            tempoConfidence = tracker.confidence,
+            beatPhase = tracker.phase,
+            beatInBar = beatInBar,
+            downbeat = outBeat && beatInBar == 0,
+            brightness = brightSmooth,
         )
     }
 
     private fun toDb(x: Float): Float = 20f * log10(x + 1e-9f)
+}
+
+/**
+ * Adaptive onset picker for one frequency range: a hit is a rising flux value above the mean
+ * plus [k] standard deviations of the last ~0.5 s, at most once per [minGapNanos].
+ */
+private class OnsetChannel(private val k: Float, private val minGapNanos: Long, private val minRel: Float) {
+    private val hist = FloatArray(24)
+    private var pos = 0
+    private var filled = 0
+    private var last = Long.MIN_VALUE / 2
+    private var peak = 1e-6f
+    private var prev = 0f
+
+    fun feed(flux: Float, t: Long, open: Boolean): Float {
+        var mean = 0f
+        for (v in hist) mean += v
+        mean /= hist.size
+        var sq = 0f
+        for (v in hist) sq += (v - mean) * (v - mean)
+        val sd = sqrt(sq / hist.size)
+        hist[pos] = flux; pos = (pos + 1) % hist.size
+        if (filled < hist.size) filled++
+        peak = max(peak * 0.998f, flux)
+        val hit = open && filled == hist.size && flux > mean + k * sd && flux >= prev &&
+            flux > peak * minRel && t - last > minGapNanos
+        prev = flux
+        if (!hit) return 0f
+        last = t
+        return (flux / peak).coerceIn(0.1f, 1f)
+    }
+
+    /** [flux] relative to this range's recent loudest hit. */
+    fun relative(flux: Float) = (flux / peak).coerceIn(0f, 1f)
 }
 
 /** In-place iterative radix-2 complex FFT. Size must be a power of two. */

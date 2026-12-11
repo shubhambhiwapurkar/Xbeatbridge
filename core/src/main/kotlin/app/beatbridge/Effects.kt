@@ -1,5 +1,6 @@
 package app.beatbridge
 
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
@@ -35,6 +36,18 @@ enum class Effect(val label: String, val blurb: String, val energy: Energy, val 
     MARCHING("Marching", "Colour blocks marching to the beat", Energy.GROOVE, { MarchingFx() }),
     STARFIELD("Starfield", "Twinkling stars", Energy.CALM, { StarfieldFx() }),
     PLASMA("Plasma", "Liquid colour waves", Energy.CALM, { PlasmaFx() }),
+    CHASE("Beat chase", "Blocks of light step along with the beat", Energy.GROOVE, { ChaseFx() }),
+    KALEIDO("Kaleidoscope", "Mirrored colour tiles that pump with the kick", Energy.GROOVE, { KaleidoFx() }),
+    HEARTBEAT("Heartbeat", "Every kick thumps out from the centre", Energy.PEAK, { HeartbeatFx() }),
+    FIREWORKS("Fireworks", "Snares launch rockets that burst into sparks", Energy.PEAK, { FireworksFx() }),
+    WATERFALL("Waterfall", "The melody's colour pours down the strip", Energy.GROOVE, { WaterfallFx() }),
+    GLITCH("Glitch", "Digital blocks flicker on the hi-hats and snares", Energy.PEAK, { GlitchFx() }),
+    CENTRE("Centre spectrum", "Bass in the middle, treble at the ends", Energy.GROOVE, { CentreFx() }),
+    BREATHE("Breathe", "The whole strip breathes once a bar", Energy.CALM, { BreatheFx() }),
+    STROBE_CHASE("Strobe chase", "White bars racing in 16th notes", Energy.PEAK, { StrobeChaseFx() }),
+    COMETS("Twin comets", "Comets fly in from both ends and crash in the middle on the next beat", Energy.PEAK, { CometsFx() }),
+    DRUMS("Drum kit", "Kick in the centre, snare around it, hi-hats at the ends", Energy.GROOVE, { DrumsFx() }),
+    AURORA("Aurora", "Slow curtains of northern lights", Energy.CALM, { AuroraFx() }),
 }
 
 /** Everything an effect may read while drawing one frame. */
@@ -45,7 +58,12 @@ class FxContext {
     var speed = 1f                    // 0.25..2.5 multiplier
     var palette: Palette = Palettes.all[0]
     var paletteShift = 0f
+    /** False when the listener turned strobes off: effects then use colour instead of white flashes. */
+    var flashes = true
     val rnd = java.util.Random(7)
+
+    /** Seconds per beat (falls back to 120 BPM while the tempo is unknown). */
+    val beatSeconds get() = if (f.tempoConfidence >= BeatTracker.CONFIDENT && f.bpm > 0f) 60f / f.bpm else 0.5f
 
     val vol get() = f.volumeSmooth / 255f
     fun col(t: Float, v: Float, out: FloatArray, i: Int) = palette.sample(t + paletteShift, v, out, i)
@@ -440,6 +458,260 @@ private class PlasmaFx : Fx() {
             val x = pos(i, n)
             val v = (sin(x * 8f + t) + sin(x * 3.3f - t * 1.4f) + sin((x + t * 0.1f) * 12f)) / 6f + 0.5f
             c.col(v + t * 0.02f, bright, out, i)
+        }
+    }
+}
+
+
+// ---- beat-aware effects (v3.1) -----------------------------------------------------------------
+
+private class ChaseFx : Fx() {
+    private var step = 0
+    private var tone = 0f
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        if (c.f.beat) { step++; if (c.f.downbeat) tone += 0.19f }
+        val blocks = if (n >= 48) 8 else 4
+        val decay = 1f - 0.55f * c.f.beatPhase.coerceIn(0f, 1f)
+        val v = 0.45f + 0.55f * c.vol
+        for (i in 0 until n) {
+            val b = i * blocks / n
+            val d = ((step - b) % blocks + blocks) % blocks           // 0 = block lit on this beat
+            val lvl = when (d) { 0 -> decay; 1 -> 0.3f; 2 -> 0.1f; else -> 0f }
+            val inBlock = (i * blocks % n).toFloat() / n * blocks      // 0..1 across the block
+            if (lvl > 0f && inBlock < 0.85f) c.col(tone + b * 0.07f, lvl * v, out, i)
+        }
+    }
+}
+
+private class KaleidoFx : Fx() {
+    private var t = 0f
+    private var pump = 0f
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        t += c.dt * c.speed * (0.25f + c.vol)
+        pump = max(pump * exp(-c.dt * 6f), if (c.f.kick > 0f) c.f.kick else 0f)
+        val bright = (0.3f + 0.7f * c.vol) * (0.5f + 0.5f * pump)
+        for (i in 0 until n) {
+            val x = pos(i, n)
+            val fold = abs(((x * 4f) % 2f) - 1f)                        // four mirrored tiles
+            val v = (sin(fold * 5f + t) + sin(fold * 9f - t * 1.3f)) / 4f + 0.5f
+            c.col(v * 0.7f + t * 0.03f, bright * (0.35f + 0.65f * v), out, i)
+        }
+    }
+}
+
+private class HeartbeatFx : Fx() {
+    private val thumps = ArrayList<FloatArray>()   // strength, age
+    private var tone = 0f
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        if (c.f.kick > 0f || (c.f.beat && c.f.kick == 0f && thumps.isEmpty())) {
+            thumps += floatArrayOf(max(c.f.kick, 0.6f), 0f); tone += 0.05f
+        }
+        val it = thumps.iterator()
+        while (it.hasNext()) { val th = it.next(); th[1] += c.dt * c.speed; if (th[1] > 0.8f) it.remove() }
+        for (i in 0 until n) {
+            val d = abs(pos(i, n) - 0.5f) * 2f
+            var lvl = c.f.bass * 0.12f
+            for (th in thumps) {
+                val reach = 0.2f + 0.8f * th[0] * (1f - exp(-th[1] * 14f))
+                val edge = ((reach - d) * 8f).coerceIn(0f, 1f)
+                lvl += edge * th[0] * exp(-th[1] * 5f)
+            }
+            c.col(tone + d * 0.25f, min(1f, lvl), out, i)
+        }
+    }
+}
+
+private class FireworksFx : Fx() {
+    private val rockets = ArrayList<FloatArray>()  // pos, target, colour
+    private val sparks = ArrayList<FloatArray>()   // pos, velocity, life, colour
+    private var sinceLaunch = 0f
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        sinceLaunch += c.dt
+        if (c.f.snare > 0f || c.f.downbeat || (sinceLaunch > 1.2f && c.f.kick > 0f)) {
+            sinceLaunch = 0f
+            rockets += floatArrayOf(0f, 0.35f + 0.55f * c.rand(), c.rand())
+        }
+        val rIt = rockets.iterator()
+        while (rIt.hasNext()) {
+            val r = rIt.next()
+            r[0] += c.dt * 1.8f * c.speed
+            if (r[0] >= r[1]) {
+                rIt.remove()
+                repeat(12) { sparks += floatArrayOf(r[1], (c.rand() - 0.5f) * 0.9f, 1f, r[2] + c.rand() * 0.1f) }
+            }
+        }
+        val sIt = sparks.iterator()
+        while (sIt.hasNext()) {
+            val s = sIt.next()
+            s[0] += s[1] * c.dt; s[1] *= exp(-c.dt * 2.5f); s[1] -= c.dt * 0.15f   // drag and a little gravity
+            s[2] -= c.dt * 1.1f
+            if (s[2] <= 0f || s[0] < 0f || s[0] > 1f) sIt.remove()
+        }
+        for (r in rockets) {
+            val i = (r[0] * (n - 1)).toInt().coerceIn(0, n - 1)
+            c.add(r[2], 0.6f, out, i); addWhite(out, i, 0.4f)
+        }
+        for (s in sparks) {
+            val i = (s[0] * (n - 1)).toInt().coerceIn(0, n - 1)
+            c.add(s[3], s[2] * s[2], out, i)
+        }
+    }
+}
+
+private class WaterfallFx : Fx() {
+    private var hist = FloatArray(0)
+    private var acc = 0f
+    private var tone = 0f
+    private val tmp = FloatArray(3)
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        if (hist.size != n * 3) hist = FloatArray(n * 3)
+        if (c.vol > 0.05f) {
+            val target = ((ln(c.f.majorPeakHz.coerceIn(80f, 6000f)) - ln(80f)) / (ln(6000f) - ln(80f))) * 0.6f + c.f.brightness * 0.4f
+            tone += (target - tone) * min(1f, c.dt * 5f)
+        }
+        acc += c.dt * 40f * c.speed * (0.5f + c.vol)
+        val steps = min(acc.toInt(), n)
+        acc -= acc.toInt()
+        repeat(steps) {
+            for (i in n - 1 downTo 1) for (k in 0..2) hist[i * 3 + k] = hist[(i - 1) * 3 + k] * 0.99f
+            c.col(tone, (c.vol.pow(1.2f) + if (c.f.kick > 0f) 0.3f else 0f).coerceAtMost(1f), tmp, 0)
+            for (k in 0..2) hist[k] = tmp[k]
+        }
+        System.arraycopy(hist, 0, out, 0, n * 3)
+    }
+}
+
+private class GlitchFx : Fx() {
+    private val blocks = ArrayList<FloatArray>()   // start, length, colour (-1 = white), life
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        val trigger = c.f.hat > 0f || c.f.snare > 0f
+        if (trigger) {
+            val white = c.flashes && c.f.snare > 0f && c.rand() < 0.5f
+            blocks += floatArrayOf(c.rand(), 0.04f + c.rand() * 0.2f, if (white) -1f else c.rand(), 0.1f + 0.15f * c.rand())
+        }
+        if (c.f.downbeat) blocks += floatArrayOf(0f, 1f, c.rand(), 0.08f)
+        val it = blocks.iterator()
+        while (it.hasNext()) { val b = it.next(); b[3] -= c.dt * c.speed; if (b[3] <= 0f) it.remove() }
+        for (i in 0 until n) c.col(pos(i, n) * 0.3f, 0.04f + 0.08f * c.vol, out, i)
+        for (b in blocks) {
+            val i0 = (b[0] * n).toInt(); val i1 = min(n, i0 + max(1, (b[1] * n).toInt()))
+            for (i in i0 until i1) {
+                out[i * 3] = 0f; out[i * 3 + 1] = 0f; out[i * 3 + 2] = 0f
+                if (b[2] < 0f) addWhite(out, i, 0.9f) else c.col(b[2], 1f, out, i)
+            }
+        }
+    }
+}
+
+private class CentreFx : Fx() {
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        for (i in 0 until n) {
+            val d = abs(pos(i, n) - 0.5f) * 2f
+            c.col(d * 0.8f, c.band(d).pow(0.9f), out, i)
+        }
+    }
+}
+
+private class BreatheFx : Fx() {
+    private var drift = 0f
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        drift += c.dt * 0.015f * c.speed
+        val barPos = (c.f.beatInBar + c.f.beatPhase.coerceIn(0f, 1f)) / 4f
+        val breath = 0.5f - 0.5f * kotlin.math.cos(2f * PI.toFloat() * barPos)
+        val lvl = 0.12f + 0.88f * breath * (0.35f + 0.65f * c.vol)
+        for (i in 0 until n) c.col(pos(i, n) * 0.3f + drift, lvl, out, i)
+    }
+}
+
+private class StrobeChaseFx : Fx() {
+    private var beats = 0
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        if (c.f.beat) beats++
+        val q = beats * 4 + (c.f.beatPhase.coerceIn(0f, 0.999f) * 4f).toInt()     // 16th-note counter
+        val sub = (c.f.beatPhase * 4f) % 1f
+        val segs = 4
+        val lit = q % segs
+        val env = exp(-sub * 5f)
+        for (i in 0 until n) {
+            val s = i * segs / n
+            if (s == lit || s == segs - 1 - lit) {
+                if (c.flashes) addWhite(out, i, env * (0.5f + 0.5f * c.vol)) else c.col(s * 0.25f, env, out, i)
+            }
+        }
+    }
+}
+
+private class CometsFx : Fx() {
+    private val pairs = ArrayList<FloatArray>()   // progress 0..1 (reaches the centre at 1), colour
+    private val impacts = ArrayList<FloatArray>() // life, colour
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        if (c.f.beat) pairs += floatArrayOf(0f, c.rand())
+        val it = pairs.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            p[0] += c.dt / c.beatSeconds                       // lands on the next beat
+            if (p[0] >= 1f) { it.remove(); impacts += floatArrayOf(1f, p[1]) }
+        }
+        val iIt = impacts.iterator()
+        while (iIt.hasNext()) { val im = iIt.next(); im[0] -= c.dt * 3f; if (im[0] <= 0f) iIt.remove() }
+        for (i in 0 until n) {
+            val x = pos(i, n)
+            val d = abs(x - 0.5f) * 2f                          // 1 at the ends, 0 in the middle
+            for (p in pairs) {
+                val head = 1f - p[0]
+                val behind = d - head                           // tail trails towards the ends
+                if (behind in 0f..0.3f) c.add(p[1], (1f - behind / 0.3f).pow(2f), out, i)
+            }
+            for (im in impacts) {
+                val k = max(0f, 1f - d / (0.15f + 0.4f * (1f - im[0]))) * im[0]
+                if (k > 0f) { c.add(im[1], k, out, i); if (c.flashes) addWhite(out, i, k * 0.4f) }
+            }
+        }
+    }
+}
+
+private class DrumsFx : Fx() {
+    private var kick = 0f
+    private var snare = 0f
+    private val hats = ArrayList<FloatArray>()     // side (0/1), offset, life
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        kick = max(kick * exp(-c.dt * 7f * c.speed), c.f.kick)
+        snare = max(snare * exp(-c.dt * 9f * c.speed), c.f.snare)
+        if (c.f.hat > 0f) hats += floatArrayOf(if (c.rand() < 0.5f) 0f else 1f, c.rand() * 0.14f, c.f.hat)
+        val it = hats.iterator()
+        while (it.hasNext()) { val h = it.next(); h[2] -= c.dt * 6f; if (h[2] <= 0f) it.remove() }
+        for (i in 0 until n) {
+            val x = pos(i, n)
+            val d = abs(x - 0.5f)
+            when {
+                d < 0.16f -> c.col(0.02f, 0.05f + 0.95f * kick, out, i)
+                d < 0.34f -> {
+                    c.col(0.45f, 0.03f + 0.9f * snare, out, i)
+                    if (c.flashes) addWhite(out, i, snare * 0.3f)
+                }
+                else -> c.col(0.8f, 0.03f * c.vol, out, i)
+            }
+        }
+        for (h in hats) {
+            val x = if (h[0] < 0.5f) h[1] else 1f - h[1]
+            val i = (x * (n - 1)).toInt().coerceIn(0, n - 1)
+            c.add(0.8f, h[2], out, i); addWhite(out, i, 0.3f * h[2])
+        }
+    }
+}
+
+private class AuroraFx : Fx() {
+    private var t = 0f
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        t += c.dt * c.speed * (0.2f + 0.5f * c.vol)
+        val bright = 0.2f + 0.8f * max(c.f.mid, c.vol)
+        for (i in 0 until n) {
+            val x = pos(i, n)
+            for (l in 0..2) {
+                val v = (sin(x * (3f + l * 2.3f) + t * (0.6f + 0.35f * l) + l * 2f) * 0.5f + 0.5f) *
+                    (sin(x * (1.3f + l) - t * (0.3f + 0.2f * l)) * 0.5f + 0.5f)
+                c.add(l * 0.3f + t * 0.01f, v * v * bright * 0.8f, out, i)
+            }
         }
     }
 }
