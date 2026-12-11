@@ -48,6 +48,10 @@ enum class Effect(val label: String, val blurb: String, val energy: Energy, val 
     COMETS("Twin comets", "Comets fly in from both ends and crash in the middle on the next beat", Energy.PEAK, { CometsFx() }),
     DRUMS("Drum kit", "Kick in the centre, snare around it, hi-hats at the ends", Energy.GROOVE, { DrumsFx() }),
     AURORA("Aurora", "Slow curtains of northern lights", Energy.CALM, { AuroraFx() }),
+    // Game mode (Trait.GAME: Auto Show never picks these for music).
+    SPEED("Speed lines", "Game: a rev bar from the centre and road dashes rushing past", Energy.PEAK, { SpeedFx() }),
+    AMBIENT("Game ambience", "Game: a calm glow that follows the game's sound", Energy.CALM, { AmbientFx() }),
+    POLICE("Police lights", "Game: red and blue flashers, in time with the siren", Energy.PEAK, { PoliceFx() }),
 }
 
 /** Everything an effect may read while drawing one frame. */
@@ -60,6 +64,12 @@ class FxContext {
     var paletteShift = 0f
     /** False when the listener turned strobes off: effects then use colour instead of white flashes. */
     var flashes = true
+    /** Game mode: engine revs 0..1, siren 0..1 and the police-light phase 0..1 (see [GameDirector]). */
+    var rpm = 0f
+    var siren = 0f
+    var sirenPhase = 0f
+    /** True when the engine mirrors the strip (pixel 0 is the physical centre): centre-out effects start at 0. */
+    var mirrored = false
     val rnd = java.util.Random(7)
 
     /** Seconds per beat (falls back to 120 BPM while the tempo is unknown). */
@@ -712,6 +722,102 @@ private class AuroraFx : Fx() {
                     (sin(x * (1.3f + l) - t * (0.3f + 0.2f * l)) * 0.5f + 0.5f)
                 c.add(l * 0.3f + t * 0.01f, v * v * bright * 0.8f, out, i)
             }
+        }
+    }
+}
+
+// ---- game mode -------------------------------------------------------------------------------
+
+/** Cool → hot colour for a rev counter: cyan, green, yellow, orange, red, white-hot at the limiter. */
+private fun revColour(x: Float, out: FloatArray) {
+    val stops = arrayOf(
+        floatArrayOf(0f, 0.55f, 1f), floatArrayOf(0f, 1f, 0.45f), floatArrayOf(1f, 0.9f, 0f),
+        floatArrayOf(1f, 0.45f, 0f), floatArrayOf(1f, 0.05f, 0f), floatArrayOf(1f, 0.6f, 0.6f),
+    )
+    val p = x.coerceIn(0f, 1f) * (stops.size - 1)
+    val a = min(p.toInt(), stops.size - 2)
+    val t = p - a
+    for (c in 0..2) out[c] = stops[a][c] * (1 - t) + stops[a + 1][c] * t
+}
+
+/**
+ * Speed lines: a rev bar grows out from the centre with the engine (cool at idle, hot near the
+ * limiter) while road dashes stream outwards, faster the harder it revs. Without game mode the
+ * loudness stands in for the revs.
+ */
+private class SpeedFx : Fx() {
+    private var road = 0f
+    private var revs = 0f
+    private val tmp = FloatArray(3)
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        val target = if (c.rpm > 0.01f) c.rpm else c.vol
+        revs += (target - revs) * min(1f, c.dt / 0.08f)
+        road += c.dt * c.speed * (0.4f + 3.6f * revs)
+        // Mirrored, the engine already puts pixel 0 in the middle of the strip.
+        val half = if (c.mirrored) (n - 1).toFloat() else (n - 1) / 2f
+        val bar = 0.08f + 0.92f * revs                        // half-length of the bar, 0..1
+        revColour(revs, tmp)
+        for (i in 0 until n) {
+            val d = if (half <= 0f) 0f else if (c.mirrored) i / half else abs(i - half) / half    // 0 in the centre, 1 at the ends
+            // Dashes: 6 per half, 40 % duty, moving outwards.
+            val ph = (d * 6f - road).let { it - floor(it) }
+            val dash = if (ph < 0.4f) (0.15f + 0.35f * revs) * (0.4f + 0.6f * d) else 0f
+            if (dash > 0f) c.add(0.2f + d * 0.3f, dash, out, i)
+            val edge = ((bar - d) * half * 0.5f + 0.5f).coerceIn(0f, 1f)
+            if (edge > 0f) {
+                val k = edge * (0.55f + 0.45f * d / max(bar, 0.01f))      // brighter towards the tip
+                out[i * 3] = max(out[i * 3], tmp[0] * k); out[i * 3 + 1] = max(out[i * 3 + 1], tmp[1] * k); out[i * 3 + 2] = max(out[i * 3 + 2], tmp[2] * k)
+            }
+        }
+        if (revs > 0.92f && c.flashes && (c.time * 12f).toInt() % 2 == 0) {      // limiter blink at the tips
+            val tip = max(1, (n * 0.03f).toInt())
+            for (j in 0 until min(tip, n)) { addWhite(out, n - 1 - j, 0.5f); if (!c.mirrored) addWhite(out, j, 0.5f) }
+        }
+    }
+}
+
+/** Game ambience: a slow, soft glow; louder sound lifts it, brighter sound shifts the colour. */
+private class AmbientFx : Fx() {
+    private var t = 0f
+    private var level = 0f
+    private var tone = 0.5f
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        level += (c.vol - level) * min(1f, c.dt / 0.6f)
+        tone += (c.f.brightness - tone) * min(1f, c.dt / 1.5f)
+        t += c.dt * c.speed * (0.05f + 0.15f * level)
+        val bright = 0.2f + 0.6f * level
+        for (i in 0 until n) {
+            val x = pos(i, n)
+            val swell = 0.75f + 0.25f * sin(x * 4.1f + t * 2.3f) * sin(x * 1.7f - t * 1.1f)
+            c.col(tone * 0.6f + x * 0.25f + t * 0.05f, bright * swell, out, i)
+        }
+    }
+}
+
+/**
+ * Police lights: the two halves flash red and blue in turn, three quick bursts each, at the
+ * siren's pace when game mode hears one (else ~1.5 cycles a second). Without strobes it pulses.
+ */
+private class PoliceFx : Fx() {
+    private var phase = 0f
+    private var lastSiren = -1f
+    override fun render(c: FxContext, out: FloatArray, n: Int) {
+        if (c.siren > 0.05f && lastSiren >= 0f) {
+            var d = c.sirenPhase - lastSiren
+            if (d < 0f) d += 1f
+            phase += d
+        } else phase += c.dt * 1.5f * c.speed
+        lastSiren = if (c.siren > 0.05f) c.sirenPhase else -1f
+        phase -= floor(phase)
+        val redSide = phase < 0.5f
+        val p = (phase * 2f) % 1f                                 // 0..1 through this side's turn
+        val k = if (c.flashes) { val b = (p * 6f).toInt(); if (b % 2 == 0 && b < 5) 1f else 0.06f }
+            else 0.25f + 0.75f * sin(PI.toFloat() * p)
+        val half = n / 2
+        for (i in 0 until n) {
+            val left = i < half || n == 1
+            val lit = if (left == redSide) k else 0.04f
+            if (left) { out[i * 3] += lit; out[i * 3 + 2] += lit * 0.04f } else { out[i * 3 + 2] += lit; out[i * 3] += lit * 0.04f; out[i * 3 + 1] += lit * 0.12f }
         }
     }
 }

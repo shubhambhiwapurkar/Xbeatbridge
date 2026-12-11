@@ -12,6 +12,7 @@ enum class Trait {
     FLASHY,    // white flashes: only when strobes are allowed
     FILL,      // lights most of the strip all the time
     HITS,      // mostly dark with bright hits
+    GAME,      // made for game mode (engines, sirens, ambience): never picked for music
 }
 
 private val traitTable: Map<Effect, Set<Trait>> = mapOf(
@@ -49,6 +50,9 @@ private val traitTable: Map<Effect, Set<Trait>> = mapOf(
     Effect.COMETS to setOf(Trait.GRID, Trait.KICK, Trait.HITS),
     Effect.DRUMS to setOf(Trait.KICK, Trait.SNARE, Trait.HATS, Trait.HITS),
     Effect.AURORA to setOf(Trait.FLOW, Trait.MELODY, Trait.FILL),
+    Effect.SPEED to setOf(Trait.GAME, Trait.FILL),
+    Effect.AMBIENT to setOf(Trait.GAME, Trait.FLOW, Trait.FILL),
+    Effect.POLICE to setOf(Trait.GAME, Trait.FLASHY, Trait.FILL),
 )
 
 val Effect.traits: Set<Trait> get() = traitTable[this].orEmpty()
@@ -56,13 +60,13 @@ val Effect.traits: Set<Trait> get() = traitTable[this].orEmpty()
 /**
  * A second effect that goes well next to this one in a split layout: a busy "hits" effect
  * pairs with a smooth "fill" effect and the other way round, so the zones contrast instead
- * of competing. [allowFlashy] = strobes allowed.
+ * of competing. [allowFlashy] = strobes allowed. Game effects are never offered.
  */
 fun Effect.complement(rnd: java.util.Random, allowFlashy: Boolean = true): Effect {
     val wantFill = Trait.HITS in traits
     val pool = Effect.entries.filter {
-        it != this && (allowFlashy || Trait.FLASHY !in it.traits) &&
+        it != this && Trait.GAME !in it.traits && (allowFlashy || Trait.FLASHY !in it.traits) &&
             (if (wantFill) Trait.FILL in it.traits else Trait.HITS in it.traits)
-    }.ifEmpty { Effect.entries.filter { it != this } }
+    }.ifEmpty { Effect.entries.filter { it != this && Trait.GAME !in it.traits } }
     return pool[rnd.nextInt(pool.size)]
 }

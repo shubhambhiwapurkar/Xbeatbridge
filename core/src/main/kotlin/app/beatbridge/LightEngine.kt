@@ -8,6 +8,8 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
+private const val PI_F = 3.1415927f
+
 /**
  * Runs the current [Look] (one or two effects in zones) on a virtual strip, then applies the
  * LedFx-style modifiers: mirror (the effect starts in the centre and runs out to both ends),
@@ -47,6 +49,22 @@ class LightEngine(pixelCount: Int = 60) {
      */
     var wash = 0f
     private var washNow = 0f
+
+    /** Game mode: engine revs 0..1 for the effects (Speed lines). */
+    var rpm = 0f
+    /** Game mode: police light over the effect, 0 = off, 1 = full red/blue (also tells effects a siren is on). */
+    var siren = 0f
+    /** Game mode: police-light phase 0..1 from [GameDirector.sirenPhase]. */
+    var sirenPhase = 0f
+    /** Game mode: level of the effect under the game flashes, 0..1 (smoothed ~0.5 s); flashes stay full. */
+    var baseLevel = 1f
+    private var baseNow = 1f
+    private var sirenNow = 0f
+    private val shots = ArrayList<FloatArray>()     // centre, half-width, age, strength
+    private val booms = ArrayList<FloatArray>()     // age, strength
+    private var shotBump = 0f
+    private var gearDip = 0f
+    private val gameRnd = java.util.Random(23)
     private var washDrift = 0f
     private val washTmp = FloatArray(3)
 
@@ -106,6 +124,26 @@ class LightEngine(pixelCount: Int = 60) {
     /** A white flash that fades out (used on drops). */
     fun flash(amount: Float) { flash = max(flash, amount.coerceIn(0f, 1f)) }
 
+    /**
+     * Game mode: something just happened in the game. A gunshot is a white-yellow muzzle flash
+     * (8–20 % of the strip, ~80 ms) at a random spot plus a small bump of the whole strip; an
+     * explosion is an orange/red fireball that grows from the centre over 0.5 s, flickers and
+     * fades over 1.5 s, with a short white core; a gear shift briefly dips the strip.
+     * With strobes off, flashes are drawn in colour instead of white.
+     */
+    fun gameEvent(type: GameEventType, strength: Float) {
+        val s = strength.coerceIn(0.1f, 1f)
+        when (type) {
+            GameEventType.GUNSHOT -> {
+                if (shots.size >= 8) shots.removeAt(0)
+                shots += floatArrayOf(0.1f + 0.8f * gameRnd.nextFloat(), 0.04f + 0.06f * gameRnd.nextFloat(), 0f, s)
+                shotBump = max(shotBump, 0.12f + 0.18f * s)
+            }
+            GameEventType.EXPLOSION -> { if (booms.size >= 4) booms.removeAt(0); booms += floatArrayOf(0f, s) }
+            GameEventType.GEAR_SHIFT -> gearDip = max(gearDip, 0.4f + 0.3f * s)
+        }
+    }
+
     /** A ring of bright colour bursting out from the centre (drops). */
     fun burst() { burstAge = 0f }
 
@@ -116,6 +154,7 @@ class LightEngine(pixelCount: Int = 60) {
         if (phys.size != n * 3) { phys = FloatArray(n * 3); tmp = FloatArray(n * 3); last = FloatArray(n * 3); out = ByteArray(n * 3) }
 
         ctx.f = f; ctx.dt = dt; ctx.time += dt; ctx.speed = speed; ctx.paletteShift = paletteShift; ctx.flashes = flashes
+        ctx.rpm = rpm; ctx.siren = siren; ctx.sirenPhase = sirenPhase; ctx.mirrored = mirror
         ctx.palette = look.palette
 
         bufA.fill(0f)
@@ -145,6 +184,7 @@ class LightEngine(pixelCount: Int = 60) {
         }
         accents(f, dt, m)
         chopAndBurst(f, dt, m)
+        gameOverlays(dt, m)
 
         // Virtual strip → physical LEDs.
         val centre = (n - 1) / 2f
@@ -275,6 +315,89 @@ class LightEngine(pixelCount: Int = 60) {
                 val d = if (mirror) x else abs(x - 0.5f) * 2f
                 val k = max(0f, 1f - abs(d - r) / width) * fadeOut
                 if (k > 0f) { addCol(0f, k, i); addCol(0.5f, k * 0.7f, i) }
+            }
+        }
+    }
+
+    private fun gameOverlays(dt: Float, m: Int) {
+        baseNow += (baseLevel.coerceIn(0f, 1f) - baseNow) * min(1f, dt / 0.5f)
+        if (baseNow < 0.995f) for (i in 0 until m * 3) bufA[i] *= baseNow
+
+        // Siren: police red / blue blended over the effect, halves taking turns.
+        sirenNow += (siren.coerceIn(0f, 1f) - sirenNow) * min(1f, dt / 0.3f)
+        if (sirenNow > 0.01f && m > 0) {
+            val redSide = sirenPhase < 0.5f
+            val p = (sirenPhase * 2f) % 1f
+            val k = if (flashes) { if ((p * 6f).toInt() % 2 == 0) 1f else 0.35f } else 0.5f + 0.5f * kotlin.math.sin(PI_F * p)
+            val a = 0.45f * sirenNow
+            val half = m / 2
+            for (i in 0 until m) {
+                // With mirror on, the virtual strip runs centre → ends: split it into inner and outer.
+                val left = i < half || m == 1
+                val on = left == redSide
+                val r = if (left) k else 0.03f; val b = if (left) 0.03f else k
+                val w = if (on) a else a * 0.5f
+                bufA[i * 3] = bufA[i * 3] * (1 - w) + (if (on) r else 0f) * w
+                bufA[i * 3 + 1] = bufA[i * 3 + 1] * (1 - w) + (if (on && !left) 0.08f * k else 0f) * w
+                bufA[i * 3 + 2] = bufA[i * 3 + 2] * (1 - w) + (if (on) b else 0f) * w
+            }
+        }
+
+        // Gear shift: a quick dip, as if the strip took a breath between gears.
+        if (gearDip > 0.005f) {
+            val k = 1f - gearDip
+            for (i in 0 until m * 3) bufA[i] *= k
+            gearDip *= exp(-dt / 0.06f)
+        }
+
+        // Explosions: a flickering fireball from the centre.
+        val bi = booms.iterator()
+        while (bi.hasNext()) {
+            val b = bi.next()
+            b[0] += dt
+            val age = b[0]; val s = b[1]
+            if (age > 2f) { bi.remove(); continue }
+            val grow = min(1f, age / 0.5f)
+            val r = (0.25f + 0.75f * s) * (1f - (1f - grow) * (1f - grow))        // ease-out
+            val fade = if (age < 0.5f) 1f else (1f - (age - 0.5f) / 1.5f).coerceIn(0f, 1f)
+            val flicker = 0.85f + 0.2f * gameRnd.nextFloat()
+            for (i in 0 until m) {
+                val x = if (m <= 1) 0f else i / (m - 1f)
+                val d = if (mirror) x else abs(x - 0.5f) * 2f
+                if (d > r) continue
+                val q = d / max(r, 0.01f)                               // 0 core … 1 rim
+                val heat = min(1f, (1.1f - 0.6f * q) * fade * flicker * (0.85f + 0.3f * gameRnd.nextFloat() * q))
+                val cool = min(1f, age / 1.2f)                          // yellow-orange → deep red as it burns out
+                val cr = heat; val cg = heat * (0.55f - 0.45f * q) * (1f - 0.7f * cool); val cb = heat * 0.04f
+                bufA[i * 3] = max(bufA[i * 3], cr); bufA[i * 3 + 1] = max(bufA[i * 3 + 1], cg); bufA[i * 3 + 2] = max(bufA[i * 3 + 2], cb)
+                if (age < 0.12f && q < 0.35f) {
+                    val core = (1f - age / 0.12f) * (1f - q / 0.35f) * s
+                    if (flashes) white(i, core) else { bufA[i * 3] += core; bufA[i * 3 + 1] += core * 0.6f }
+                }
+            }
+        }
+
+        // Gunshots: muzzle flashes, plus a small bump of the whole strip.
+        if (shotBump > 0.005f) {
+            for (i in 0 until m) {
+                if (flashes) { bufA[i * 3] += shotBump; bufA[i * 3 + 1] += shotBump * 0.9f; bufA[i * 3 + 2] += shotBump * 0.6f }
+                else addCol(0.05f, shotBump, i)
+            }
+            shotBump *= exp(-dt / 0.05f)
+        }
+        val si = shots.iterator()
+        while (si.hasNext()) {
+            val sh = si.next()
+            sh[2] += dt
+            if (sh[2] > 0.08f) { si.remove(); continue }
+            val life = 1f - sh[2] / 0.08f
+            val c = sh[0] * (m - 1); val w = max(1f, sh[1] * m)
+            val lo = max(0, (c - w).toInt()); val hi = minOf(m - 1, (c + w).toInt() + 1)
+            for (i in lo..hi) {
+                // A solid core with soft edges.
+                val k = ((w - abs(i - c)) / max(1f, w * 0.35f)).coerceIn(0f, 1f) * life * (0.7f + 0.3f * sh[3])
+                if (k <= 0f) continue
+                if (flashes) { bufA[i * 3] += k; bufA[i * 3 + 1] += k * 0.92f; bufA[i * 3 + 2] += k * 0.6f } else addCol(0.1f, k * 1.2f, i)
             }
         }
     }

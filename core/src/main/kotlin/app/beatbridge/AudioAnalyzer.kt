@@ -42,6 +42,24 @@ class AudioFrame(
     val downbeat: Boolean = false,
     /** 0..1 spectral brightness (centroid, 300 Hz → 5 kHz on a log scale): rises in filter sweeps and build-ups. */
     val brightness: Float = 0.5f,
+    /** 0..1 spectral flatness over 100 Hz–8 kHz (geometric / arithmetic mean of the magnitudes): ~0.85 white noise, near 0 a pure tone. */
+    val flatness: Float = 0f,
+    /** Broadband transient on this frame (all-band log flux): 0 = none, else strength 0.1..1. Drums, gunshots, crashes, impacts. */
+    val impact: Float = 0f,
+    /** 0..1: how far the major peak stands above its ±12-bin neighbourhood (0 = 6 dB or less, 1 = 30 dB or more). */
+    val peakTonality: Float = 0f,
+    /** Raw RMS level of the newest hop in dBFS (no auto-gain), for decay and loudness measurements. */
+    val levelDb: Float = -120f,
+    /** 0..1 share of the spectrum's energy below 250 Hz. */
+    val lowShare: Float = 0f,
+    /** Raw level of 2–10 kHz in dBFS (no auto-gain): cracks, shots and hiss stand out here over rumble. */
+    val highDb: Float = -120f,
+    /** Strongest peak in 40–700 Hz (engines, hums) and its tonality 0..1 (same scale as [peakTonality]). */
+    val lowPeakHz: Float = 0f,
+    val lowPeakTonality: Float = 0f,
+    /** Strongest peak in 450–2000 Hz (sirens, alarms, whistles) and its tonality 0..1. */
+    val midPeakHz: Float = 0f,
+    val midPeakTonality: Float = 0f,
 ) {
     companion object {
         val SILENT = AudioFrame(0, IntArray(16), 0f, 0f, false, 1f, 0f, 0f, 0f, 0f)
@@ -108,6 +126,7 @@ class AudioAnalyzer(
     private val kickCh = OnsetChannel(1.5f, 150_000_000L, 0.15f)
     private val snareCh = OnsetChannel(1.6f, 120_000_000L, 0.3f)
     private val hatCh = OnsetChannel(1.4f, 60_000_000L, 0.12f)
+    private val impactCh = OnsetChannel(1.5f, 70_000_000L, 0.15f)
     private val tracker = BeatTracker(sampleRate.toFloat() / hopSize)
     private var brightSmooth = 0.5f
     private var rawBeatCount = 0
@@ -116,6 +135,11 @@ class AudioAnalyzer(
     private val kickLo = bin(40f); private val kickHi = bin(150f)
     private val snLo = bin(1500f); private val snHi = bin(5000f)
     private val hatLo = bin(7000f); private val hatHi = bin(15000f)
+    private val flatLo = bin(100f); private val flatHi = bin(8000f)
+    private val lowEdge = bin(250f)
+    private val hiDbLo = bin(2000f); private val hiDbHi = bin(10000f)
+    private val lowPkLo = bin(40f); private val lowPkHi = bin(700f)
+    private val midPkLo = bin(450f); private val midPkHi = bin(2000f)
 
     // Normalised bass/mid/high for the phone-side effects.
     private var bassPeak = 1e-6f
@@ -257,6 +281,22 @@ class AudioAnalyzer(
         var snare = snareCh.feed(snareFlux, timeNanos, open)
         if (snare > 0f && snare < 0.8f * hatCh.relative(hatFlux)) snare = 0f
         val hat = if (snare > 0f) 0f else hatHit                 // a snare's sizzle is not a hi-hat
+        val impact = impactCh.feed(allFlux, timeNanos, open)
+
+        // ---- texture: flatness, tonality of the major peak, low-frequency share -------------
+        var lnSum = 0.0; var linSum = 0.0
+        for (k in flatLo..flatHi) { lnSum += ln(mag[k] + 1e-9f); linSum += mag[k] }
+        val nFlat = flatHi - flatLo + 1
+        val flatness = if (silent || linSum < 1e-9) 0f
+            else (kotlin.math.exp(lnSum / nFlat) / (linSum / nFlat)).toFloat().coerceIn(0f, 1f)
+        val peakTonality = if (silent) 0f else tonality(pk)
+        val lowPk = peakIn(lowPkLo, lowPkHi); val midPk = peakIn(midPkLo, midPkHi)
+        var lowE = 0f; var allE = 0f
+        for (k in 1 until fftSize / 2) { val e = mag[k] * mag[k]; allE += e; if (k < lowEdge) lowE += e }
+        val lowShare = if (allE > 1e-12f) (lowE / allE).coerceIn(0f, 1f) else 0f
+        var hiE = 0f
+        for (k in hiDbLo..hiDbHi) hiE += mag[k] * mag[k]
+        val highDb = max(toDb(sqrt(hiE)), -120f)
 
         // ---- tempo, beat clock and bars ---------------------------------------------------
         val tick = tracker.push(allFlux, kickFlux, snareFlux, hatFlux, flux, open)
@@ -300,10 +340,42 @@ class AudioAnalyzer(
             beatInBar = beatInBar,
             downbeat = outBeat && beatInBar == 0,
             brightness = brightSmooth,
+            flatness = flatness,
+            impact = impact,
+            peakTonality = peakTonality,
+            levelDb = max(rmsDb, -120f),
+            lowShare = lowShare,
+            highDb = if (silent) -120f else highDb,
+            lowPeakHz = if (silent) 0f else fracBin(lowPk) * binHz,
+            lowPeakTonality = if (silent) 0f else tonality(lowPk),
+            midPeakHz = if (silent) 0f else fracBin(midPk) * binHz,
+            midPeakTonality = if (silent) 0f else tonality(midPk),
         )
     }
 
     private fun toDb(x: Float): Float = 20f * log10(x + 1e-9f)
+
+    /** Bin of the strongest magnitude in [lo]..[hi]. */
+    private fun peakIn(lo: Int, hi: Int): Int { var p = lo; for (k in lo..hi) if (mag[k] > mag[p]) p = k; return p }
+
+    /** [pk] refined by a parabola through the log magnitudes of it and its neighbours. */
+    private fun fracBin(pk: Int): Float {
+        if (pk < 1 || pk >= fftSize / 2 - 1) return pk.toFloat()
+        val a = ln(mag[pk - 1] + 1e-9f); val b = ln(mag[pk] + 1e-9f); val c = ln(mag[pk + 1] + 1e-9f)
+        val d = a - 2 * b + c
+        return pk + if (d < 0f) (0.5f * (a - c) / d).coerceIn(-0.5f, 0.5f) else 0f
+    }
+
+    /** 0..1: how far bin [pk] stands above the mean of its ±12-bin neighbourhood (6 dB → 0, 30 dB → 1). */
+    private fun tonality(pk: Int): Float {
+        var nb = 0f; var n = 0
+        for (k in max(1, pk - 12)..min(fftSize / 2 - 1, pk + 12)) {
+            if (k in pk - 2..pk + 2) continue
+            nb += mag[k]; n++
+        }
+        if (n == 0) return 0f
+        return ((toDb(mag[pk]) - toDb(nb / n) - 6f) / 24f).coerceIn(0f, 1f)
+    }
 }
 
 /**

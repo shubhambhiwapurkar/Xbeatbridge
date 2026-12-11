@@ -59,6 +59,106 @@ class Synth(val rate: Int = 48000, seconds: Float) {
         }
     }
 
+    // ---- game sounds ------------------------------------------------------------------------
+
+    /** A gunshot: a sharp broadband crack (~40 ms) with a short low thump and a quick room tail. */
+    fun gunshot(t: Float, amp: Float = 0.9f) {
+        var lp = 0f
+        hit(t, 0.3f) { x ->
+            val n = rnd.nextFloat() * 2 - 1
+            lp += (n - lp) * 0.7f
+            val crack = exp(-x / 0.018f) * n
+            val body = exp(-x / 0.05f) * (0.6f * lp + 0.4f * sin(2 * PI * 120 * x).toFloat())
+            amp * minOf(1f, x / 0.0008f) * (0.7f * crack + 0.5f * body)
+        }
+    }
+
+    /** An explosion: a loud low-passed noise boom with a sub-bass drop, decaying over ~1.5 s. */
+    fun explosion(t: Float, amp: Float = 0.9f) {
+        var a = 0f; var b = 0f
+        hit(t, 2.2f) { x ->
+            val n = rnd.nextFloat() * 2 - 1
+            a += (n - a) * 0.08f; b += (a - b) * 0.08f            // rumble: energy mostly below ~500 Hz
+            val crack = exp(-x / 0.03f) * n * 0.4f
+            val boom = exp(-x / 0.55f) * (b * 6f + 0.5f * sin(2 * PI * (45f * x + 0.6f * (1 - exp(-x / 0.1f)))).toFloat())
+            amp * minOf(1f, x / 0.004f) * (crack + boom)
+        }
+    }
+
+    /**
+     * An engine from [t] for [len] seconds: a harmonic series (firing frequency and 5 overtones)
+     * whose fundamental rises from [f0Start] to [f0End] through [gears] gears; at every shift the
+     * pitch drops by 35 % within 0.1 s. Returns the shift times.
+     */
+    fun engine(t: Float, len: Float, f0Start: Float, f0End: Float, gears: Int = 3, amp: Float = 0.4f): List<Float> {
+        val shifts = (1 until gears).map { t + len * it / gears }
+        val per = len / gears
+        var phase = 0.0
+        var rough = 0f
+        val s0 = (t * rate).toInt(); val n = (len * rate).toInt()
+        for (i in 0 until n) {
+            val x = i.toFloat() / rate
+            val g = minOf(gears - 1, (x / per).toInt())
+            val inGear = (x - g * per) / per                       // 0..1 through this gear
+            val top = f0Start + (f0End - f0Start) * (g + 1f) / gears
+            val prevTop = f0Start + (f0End - f0Start) * g.toFloat() / gears
+            // Rev up through each gear; after a shift the revs start 35 % below the last gear's top.
+            val lo = if (g == 0) f0Start else prevTop * 0.65f
+            var f = lo + (top - lo) * inGear
+            if (g > 0 && x - g * per < 0.1f) f = prevTop + (lo - prevTop) * ((x - g * per) / 0.1f)   // the drop itself, 0.1 s
+            phase += 2 * PI * f / rate
+            rough += ((rnd.nextFloat() * 2 - 1) - rough) * 0.05f
+            var v = 0.0
+            for (h in 1..6) v += sin(h * phase) / h
+            val env = minOf(1f, x / 0.2f) * minOf(1f, (len - x) / 0.2f).coerceAtLeast(0f)
+            val j = s0 + i
+            if (j in out.indices) out[j] += amp * env * (0.8f * v.toFloat() * (1f + 0.15f * rough) + 0.08f * rough)
+        }
+        return shifts
+    }
+
+    /** A wailing siren from [t] for [len] seconds: a slightly square tone sweeping 700↔1600 Hz with a [period] s cycle. */
+    fun siren(t: Float, len: Float, period: Float = 3f, amp: Float = 0.3f) {
+        var phase = 0.0
+        val s0 = (t * rate).toInt(); val n = (len * rate).toInt()
+        for (i in 0 until n) {
+            val x = i.toFloat() / rate
+            val f = 1150f - 450f * kotlin.math.cos(2 * PI * x / period).toFloat()
+            phase += 2 * PI * f / rate
+            val v = sin(phase) + sin(3 * phase) / 5
+            val env = minOf(1f, x / 0.1f) * minOf(1f, (len - x) / 0.1f).coerceAtLeast(0f)
+            val j = s0 + i
+            if (j in out.indices) out[j] += amp * env * v.toFloat()
+        }
+    }
+
+    /** Ambience: soft pink-ish wind noise with a gentle swell, from [t] for [len] seconds. */
+    fun ambience(t: Float, len: Float, amp: Float = 0.03f) {
+        var a = 0f; var b = 0f
+        hit(t, len) { x ->
+            val n = rnd.nextFloat() * 2 - 1
+            a += (n - a) * 0.1f; b += (a - b) * 0.3f
+            amp * (0.7f + 0.3f * sin(2 * PI * x / 7f).toFloat()) * (b * 3f + 0.2f * n)
+        }
+    }
+
+    /** Speech-like babble: band-limited noise in 0.15–0.4 s syllables with a wandering voiced pitch. */
+    fun speech(t: Float, len: Float, amp: Float = 0.06f) {
+        var x0 = 0f
+        while (x0 < len - 0.2f) {
+            val syl = 0.15f + 0.25f * rnd.nextFloat()
+            val f0 = 110f + 60f * rnd.nextFloat()
+            var lp = 0f
+            hit(t + x0, syl) { x ->
+                val env = sin(PI * x / syl).toFloat()
+                val n = rnd.nextFloat() * 2 - 1
+                lp += (n - lp) * 0.3f
+                amp * env * (0.6f * sin(2 * PI * f0 * x).toFloat() + 0.3f * sin(2 * PI * 2 * f0 * x).toFloat() + 0.4f * lp)
+            }
+            x0 += syl + 0.05f + 0.2f * rnd.nextFloat()
+        }
+    }
+
     private inline fun hit(t: Float, len: Float, f: (Float) -> Float) {
         val s0 = (t * rate).toInt()
         val n = (len * rate).toInt()
