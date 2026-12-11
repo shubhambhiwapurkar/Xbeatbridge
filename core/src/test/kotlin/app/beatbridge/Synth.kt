@@ -116,5 +116,65 @@ class Synth(val rate: Int = 48000, seconds: Float) {
             }
             return s to mapOf("kick" to kicks, "snare" to snares, "bar" to bars)
         }
+
+        /**
+         * A whole dance track at [bpm]: intro 8 bars (hats + pad), groove 16 bars (house beat
+         * and bass), breakdown 8 bars (pad only), build 8 bars (snare roll speeding up from 8ths
+         * to 16ths over a riser, no kick or bass), a short silent gap, then the drop: 16 bars of
+         * loud kick, bass and hats. Returns the start time of each part.
+         */
+        fun song(bpm: Float = 124f, gap: Float = 0.5f, rate: Int = 48000): Pair<Synth, Map<String, Float>> {
+            val beat = 60f / bpm
+            val bar = 4 * beat
+            val t0 = 0.5f
+            val parts = linkedMapOf(
+                "intro" to t0, "groove" to t0 + 8 * bar, "breakdown" to t0 + 24 * bar,
+                "build" to t0 + 32 * bar, "gap" to t0 + 40 * bar, "drop" to t0 + 40 * bar + gap,
+            )
+            val end = parts.getValue("drop") + 16 * bar
+            parts["end"] = end
+            val s = Synth(rate, end + 1f)
+            fun pad(from: Float, to: Float, amp: Float) {
+                var t = from
+                while (t < to - 0.01f) {
+                    val len = minOf(bar, to - t)
+                    for (hz in listOf(330f, 415f, 494f)) s.tone(t, len, hz, amp)
+                    t += bar
+                }
+            }
+            // Intro: hats and a pad.
+            var t = parts.getValue("intro")
+            while (t < parts.getValue("groove") - 0.01f) { s.hat(t + beat / 2); t += beat }
+            pad(parts.getValue("intro"), parts.getValue("groove"), 0.05f)
+            // Groove: house beat.
+            fun house(from: Float, to: Float, kickAmp: Float, bassAmp: Float) {
+                var b = 0; var x = from
+                while (x < to - 0.01f) {
+                    s.kick(x, kickAmp)
+                    if (b % 2 == 1) s.snare(x, 0.4f)
+                    s.hat(x + beat / 2)
+                    s.tone(x, beat * 0.45f, 55f, bassAmp)
+                    b++; x += beat
+                }
+            }
+            house(parts.getValue("groove"), parts.getValue("breakdown"), 0.8f, 0.25f)
+            pad(parts.getValue("groove"), parts.getValue("breakdown"), 0.04f)
+            // Breakdown: pad only.
+            pad(parts.getValue("breakdown"), parts.getValue("build"), 0.1f)
+            // Build: snare roll 8ths → 16ths, rising, over a riser and the pad.
+            val b0 = parts.getValue("build"); val b1 = parts.getValue("gap")
+            t = b0
+            while (t < b1 - 0.01f) {
+                val p = (t - b0) / (b1 - b0)
+                s.snare(t, 0.15f + 0.45f * p)
+                t += if (p < 0.5f) beat / 2 else beat / 4
+            }
+            s.riser(b0, b1 - b0, 0.01f, 0.25f)
+            pad(b0, b1, 0.06f)
+            // Gap of silence, then the drop.
+            house(parts.getValue("drop"), end, 0.95f, 0.35f)
+            pad(parts.getValue("drop"), end, 0.04f)
+            return s to parts
+        }
     }
 }
