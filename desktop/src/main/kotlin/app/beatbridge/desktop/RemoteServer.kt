@@ -4,6 +4,8 @@ import app.beatbridge.Effect
 import app.beatbridge.MiniJson
 import app.beatbridge.Palettes
 import app.beatbridge.ShowStyle
+import app.beatbridge.Trait
+import app.beatbridge.traits
 import app.beatbridge.ZoneLayout
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -104,7 +106,7 @@ object RemoteServer {
     }
 
     private fun shuffleConfig() {
-        DesktopConfig.effect = Effect.entries.random()
+        DesktopConfig.effect = Effect.entries.filter { Trait.GAME !in it.traits }.random()
         DesktopConfig.palette = Palettes.all.random()
     }
 
@@ -116,7 +118,7 @@ object RemoteServer {
             "running" to DesktopShow.running.value,
             "scene" to (l?.scene ?: ""),
             "section" to (DesktopShow.runner?.director?.section?.label ?: ""),
-            "version" to "3.1",
+            "version" to "3.2",
             "status" to DesktopShow.status.value,
             "config" to DesktopConfig.toMap(),
             "devices" to DesktopConfig.devicesToList(),

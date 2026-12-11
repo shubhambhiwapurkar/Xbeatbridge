@@ -412,6 +412,7 @@ fun DjScreen(version: Int, bump: () -> Unit) {
     val decision by DesktopDj.decision.collectAsState()
     val reply by DesktopDj.reply.collectAsState()
     val available by DesktopDj.available.collectAsState()
+    val liveLine by DesktopDj.liveLine.collectAsState()
     @Suppress("UNUSED_EXPRESSION") version
     var cmd by remember { mutableStateOf("") }
     Page {
@@ -435,6 +436,7 @@ fun DjScreen(version: Int, bump: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Text("${d.style.label} · ${d.palettes.joinToString(" / ")}", color = C.accentB, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 SmallText(d.reason)
+                if (liveLine.isNotEmpty()) Text(liveLine, color = C.text, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     d.palettes.take(4).forEach { PaletteBar(Palettes.byName(it), Modifier.width(90.dp).height(10.dp)) }
                 }

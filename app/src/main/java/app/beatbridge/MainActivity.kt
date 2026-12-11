@@ -359,7 +359,7 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
 
     private fun shuffle() {
         if (Settings.outputMode == OutputMode.DDP) {
-            Settings.effect = Effect.entries.filter { it != Settings.effect }.random()
+            Settings.effect = Effect.entries.filter { it != Settings.effect && Trait.GAME !in it.traits }.random()
             Settings.palette = Palettes.all.filter { it != Settings.palette }.random()
             save(); renderLiveDynamic(); renderEffects(); renderColors()
         } else {

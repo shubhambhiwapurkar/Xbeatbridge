@@ -381,6 +381,7 @@ class ShowDirector(seed: Long = System.nanoTime()) {
     private fun banned(): Set<Effect> {
         val b = HashSet<Effect>()
         if (!allowFlashy) b += Effect.entries.filter { Trait.FLASHY in it.traits }
+        b += Effect.entries.filter { Trait.GAME in it.traits }      // game-mode effects need game sounds
         if (style == ShowStyle.CHILL) b += listOf(Effect.PULSE, Effect.POWER, Effect.MARCHING, Effect.STROBE, Effect.STROBE_CHASE, Effect.GLITCH, Effect.CHASE)
         return b
     }
