@@ -63,6 +63,10 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
     private var infoText = ""
     private val taps = ArrayList<Long>()
     private var calibrating = false
+    // Auto-calibration with the microphone: what it's doing now, or what it found.
+    private var autoCalBusy = false
+    private var autoCalText: String? = null
+    private var autoCalReported: Int? = null
     private var lastPreviewPixels = 60
 
     // PC remote + DJ
@@ -628,10 +632,28 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
 
         // Timing
         val timing = card()
-        timing.addView(cardTitle("Bluetooth delay", "Earphones play sound late. The lights wait so they match what you hear."))
+        timing.addView(cardTitle("Timing", "Speakers and earphones play sound late. The lights wait so they match what you hear."))
         timing.addView(sliderRow("Delay", 600, Settings.delayMs, { "$it ms" }, onRelease = { save() }) { Settings.delayMs = it })
+        timing.addView(sliderRow("Sensitivity", 100, (Settings.sensitivity * 100).toInt(), { "$it%" }, onRelease = { save() }) {
+            Settings.sensitivity = it / 100f
+        })
+        if (autoCalBusy) {
+            timing.addView(text(autoCalText ?: "Working…", 14f, UiColors.accentB, bold = true).apply { setPadding(0, dp(10), 0, 0) })
+        } else if (!calibrating) {
+            timing.addView(pillButton("Auto-calibrate with the microphone", true) { startAutoCal() }, topMargin(8))
+            timing.addView(pillButton("Tune sensitivity to what's playing", false) { startTune() }, topMargin(8))
+            autoCalText?.let { timing.addView(text(it, 13f, UiColors.dim).apply { setPadding(0, dp(10), 0, 0) }) }
+            autoCalReported?.let { ms ->
+                timing.addView(pillButton("Use Android's estimate (${Calibration.delayFor(ms)} ms)", false) {
+                    Settings.delayMs = Calibration.delayFor(ms); save()
+                    autoCalReported = null
+                    autoCalText = "Delay set to ${Settings.delayMs} ms from Android's estimate. If the lights still feel early or late, tap to the beat below."
+                    renderSetup(); renderLiveDynamic()
+                }, topMargin(8))
+            }
+        }
         if (!calibrating) {
-            timing.addView(pillButton("Calibrate by tapping to the beat", false) {
+            if (!autoCalBusy) timing.addView(pillButton("Or calibrate by tapping to the beat", false) {
                 calibrating = true; taps.clear(); renderSetup()
             }, topMargin(8))
         } else {
@@ -700,6 +722,78 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
     private fun GradientDrawableCircle() = android.graphics.drawable.GradientDrawable(
         android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(UiColors.accentA, UiColors.accentB),
     ).apply { shape = android.graphics.drawable.GradientDrawable.OVAL }
+
+    private fun micAllowed(): Boolean {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), reqPerms + 20)
+        toast("Allow the microphone, then tap again")
+        return false
+    }
+
+    /** Plays test clicks through the current output and times them with the microphone. */
+    private fun startAutoCal() {
+        if (autoCalBusy || !micAllowed()) return
+        autoCalBusy = true; autoCalReported = null
+        autoCalText = "Playing test clicks… keep the room quiet for 5 seconds"
+        renderSetup()
+        Thread({
+            val t = MicCalibrator.measure(applicationContext)
+            runOnUiThread { finishAutoCal(t) }
+        }, "bb-autocal").apply { isDaemon = true; start() }
+    }
+
+    private fun finishAutoCal(t: MicCalibrator.Timing) {
+        autoCalBusy = false
+        val latency = t.latencyMs
+        autoCalText = when {
+            t.error != null -> t.error
+            latency != null && Settings.source == AudioSource.MICROPHONE -> {
+                Settings.delayMs = 0; save()
+                "The microphone hears the ${t.route} fine (${latency} ms after playing). In Microphone mode the lights react to " +
+                    "what the room hears, so the delay is set to 0 ms. Next: play your music or game and tap Tune sensitivity."
+            }
+            latency != null -> {
+                Settings.delayMs = Calibration.delayFor(latency); save()
+                "Heard ${t.located?.matched ?: 0} of ${t.located?.total ?: 0} clicks on the ${t.route}: sound comes out $latency ms late. " +
+                    "Delay set to ${Settings.delayMs} ms."
+            }
+            t.earphones -> {
+                autoCalReported = t.reportedMs
+                "The microphone can't hear the clicks in your ${t.route}. Hold one earbud right against the phone's microphone " +
+                    "(the hole on the bottom edge), turn the volume up and tap Auto-calibrate again." +
+                    (t.reportedMs?.let { " Or use the delay Android reports for them." } ?: "")
+            }
+            else -> {
+                autoCalReported = t.reportedMs
+                "Couldn't hear the clicks clearly. Pause the music, turn the volume up, keep the phone near the speaker and try again."
+            }
+        }
+        renderSetup(); renderLiveDynamic()
+    }
+
+    /** Listens to the music or game for 10 seconds and picks the sensitivity. */
+    private fun startTune() {
+        if (autoCalBusy) return
+        if (!AudioService.running && Settings.source != AudioSource.MICROPHONE) {
+            toast("Start the show and play something first"); return
+        }
+        if (!AudioService.running && !micAllowed()) return
+        autoCalBusy = true; autoCalReported = null
+        autoCalText = "Listening for 10 seconds… play your music or game as loud as you normally would"
+        renderSetup()
+        Thread({
+            val r = MicCalibrator.tune(10)
+            runOnUiThread {
+                autoCalBusy = false
+                autoCalText = if (r.problem != null && r.contrast <= 0f) r.problem else {
+                    Settings.sensitivity = r.sensitivity; save()
+                    "Sensitivity set to ${(r.sensitivity * 100).toInt()}%" +
+                        (if (r.bpm > 0f) " (heard about ${r.bpm.toInt()} BPM)" else "") + "." + (r.problem?.let { " $it" } ?: "")
+                }
+                renderSetup(); renderLiveDynamic()
+            }
+        }, "bb-autotune").apply { isDaemon = true; start() }
+    }
 
     private fun onTap(v: TextView) {
         if (!AudioService.running) { toast("Start the show and play music first"); return }

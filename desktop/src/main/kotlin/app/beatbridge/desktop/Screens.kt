@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -153,6 +154,18 @@ fun LiveScreen(version: Int, bump: () -> Unit) {
             SliderRow("Sensitivity", cfg.sensitivity, format = { "${(it * 100).toInt()}%" }) { cfg.sensitivity = it }
             SliderRow("Delay", cfg.delayMs.toFloat(), 0f..600f, format = { "${it.toInt()} ms" }) { cfg.delayMs = it.toInt() }
             SmallText("Delay holds the lights back to match speakers that lag (Bluetooth speakers ≈ 150–250 ms).")
+            val cal by DesktopCalibrator.state.collectAsState()
+            LaunchedEffect(cal.version) { if (cal.version > 0 && !cal.busy) bump() }
+            Spacer(Modifier.height(8.dp))
+            if (cal.busy) {
+                SmallText(cal.text ?: "Working…", color = C.accentB)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton("Auto-calibrate with the microphone", primary = true) { DesktopCalibrator.autoCalibrate() }
+                    PillButton("Tune sensitivity to what's playing") { DesktopCalibrator.tune() }
+                }
+                cal.text?.let { SmallText(it, modifier = Modifier.padding(top = 6.dp)) }
+            }
         }
     }
 }

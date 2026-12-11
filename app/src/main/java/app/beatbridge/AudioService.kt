@@ -66,6 +66,9 @@ class AudioService : Service() {
         @Volatile var lastFrame: AudioFrame? = null
             private set
 
+        /** Gets a copy of every block of samples the show analyses (data, count, sample rate), for auto-calibration. */
+        @Volatile var tap: ((FloatArray, Int, Int) -> Unit)? = null
+
         // Capture times of recent detected beats (System.nanoTime), for tap calibration.
         private val beatTimes = LongArray(48)
         private var beatPos = 0
@@ -212,6 +215,7 @@ class AudioService : Service() {
             }
             val now = System.nanoTime()
             for (i in 0 until n) floats[i] = shorts[i] / 32768f
+            tap?.invoke(floats, n, rec.sampleRate)
             analyzer.process(floats, 0, n, now, ::onAnalysed)
         }
     }
@@ -243,6 +247,7 @@ class AudioService : Service() {
                         analyzer.sensitivity = Settings.sensitivity
                         val n = minOf(wave.size, floats.size)
                         for (i in 0 until n) floats[i] = ((wave[i].toInt() and 0xFF) - 128) / 128f
+                        tap?.invoke(floats, n, analyzer.sampleRate)
                         analyzer.process(floats, 0, n, System.nanoTime(), ::onAnalysed)
                     }
                     override fun onFftDataCapture(vis: Visualizer, fft: ByteArray, samplingRate: Int) {}

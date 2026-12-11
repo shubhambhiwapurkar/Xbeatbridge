@@ -49,7 +49,10 @@ cables or drivers, and audio never leaves the PC.
 1. Install the APK and open BeatBridge. It finds your WLED.
 2. Tap **Start the show**. Android asks to "start recording or casting"; that's how it lets an app
    hear other apps' audio. Only audio is captured, never the screen, and nothing is saved or sent.
-3. Wearing Bluetooth earphones? In **Setup**, tap along to the beat to calibrate the delay.
+3. In **Setup → Timing**, tap **Auto-calibrate with the microphone**: BeatBridge plays a few clicks, hears them on the microphone
+   and sets the delay so the lights land with the sound. With Bluetooth earphones, hold an earbud against the phone's
+   microphone (or use Android's own estimate, or tap along to the beat). In Microphone mode, **Tune sensitivity to what's
+   playing** listens to your music or game for 10 seconds and sets the sensitivity for the room. The PC app has the same buttons.
 
 **Listen to** (Setup):
 

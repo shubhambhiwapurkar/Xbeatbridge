@@ -21,6 +21,8 @@ object DesktopShow {
     val running = MutableStateFlow(false)
     @Volatile var runner: ShowRunner? = null
         private set
+    /** Gets a copy of every block of samples the show analyses (data, count, sample rate), for auto-calibration. */
+    @Volatile var tap: ((FloatArray, Int, Int) -> Unit)? = null
 
     private var capture: AudioCapture? = null
     private var sender: Thread? = null
@@ -62,6 +64,7 @@ object DesktopShow {
         var a = analyzer
         if (a == null || a.sampleRate != rate) { a = AudioAnalyzer(rate); analyzer = a }
         a.sensitivity = DesktopConfig.sensitivity
+        tap?.invoke(buf, n, rate)
         a.process(buf, 0, n, System.nanoTime()) { frame ->
             synchronized(queue) {
                 queue.addLast(frame)
