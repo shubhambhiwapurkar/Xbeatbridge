@@ -53,6 +53,14 @@ android {
                 "lib/x86_64/libllm_inference_engine_jni.so",
             )
         }
+        // BouncyCastle (Hue streaming) ships the same OSGi/version manifests in each of its jars.
+        resources {
+            excludes += listOf(
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/versions/*/OSGI-INF/**",
+                // Post-quantum tables and X.509 messages: not used by DTLS-PSK.
+                "org/bouncycastle/pqc/**", "org/bouncycastle/x509/*.properties",
+            )
+        }
     }
 }
 
