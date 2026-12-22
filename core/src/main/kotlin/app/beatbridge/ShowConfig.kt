@@ -1,18 +1,37 @@
 package app.beatbridge
 
+import app.beatbridge.devices.DeviceKind
 import java.util.concurrent.CopyOnWriteArrayList
 
 enum class OutputMode { SOUND_SYNC, DDP }
 
-/** One WLED controller. */
+/** How the show spreads over several lights. */
+enum class SwarmLayout(val label: String, val blurb: String) {
+    SAME("Same", "Every light runs the show on its own."),
+    SPAN("One big light", "All lights together form one long strip, in the order listed."),
+    ROLES("Roles", "Strips get the detail; bulbs, panels and screens get a wash that pulses with the music."),
+}
+
+/**
+ * One light in the show: a WLED, a Hue bridge's entertainment area, a Govee strip, a screen…
+ * [leds] is the number of pixels BeatBridge renders for it (LEDs, zones, segments, panels or
+ * channels). [props] holds kind-specific settings and tokens (see each output for its keys).
+ */
 class Device(
     @Volatile var name: String,
     @Volatile var host: String,
     @Volatile var leds: Int = 60,
     @Volatile var enabled: Boolean = true,
+    @Volatile var kind: DeviceKind = DeviceKind.WLED,
+    props: Map<String, String> = emptyMap(),
 ) {
+    val props = java.util.concurrent.ConcurrentHashMap(props)
     @Volatile var online = false
     @Volatile var hasAudioReactive = false
+    /** Plain-English problem with this light (not paired, not answering…), or null. Not saved. */
+    @Volatile var error: String? = null
+    /** Stable key: kind + host (+ Hue area / OpenRGB index so one host can hold several). */
+    val id: String get() = "${kind.name}:$host" + (props["sub"]?.let { "#$it" } ?: "")
 }
 
 /**
@@ -27,6 +46,8 @@ open class ShowConfig {
     val devices = CopyOnWriteArrayList<Device>()
 
     @Volatile var outputMode = OutputMode.DDP
+    /** How the show spreads over several lights. */
+    @Volatile var swarmLayout = SwarmLayout.ROLES
     @Volatile var multicast = true
     @Volatile var delayMs = 200
     @Volatile var sensitivity = 0.5f
@@ -71,22 +92,29 @@ open class ShowConfig {
 
     // ---- convenience for single-device front ends (the phone) -------------------------------
 
-    private fun primary(): Device = devices.firstOrNull() ?: Device("", "", 60).also { devices += it }
+    // These address the first WLED: the phone's WLED effects, palettes and controller screens.
+
+    private fun firstWled(): Device? = devices.firstOrNull { it.kind == DeviceKind.WLED }
+    private fun primary(): Device = firstWled() ?: Device("", "", 60).also { devices.add(0, it) }
 
     var wledIp: String
-        get() = devices.firstOrNull()?.host ?: ""
+        get() = firstWled()?.host ?: ""
         set(v) { primary().host = v.trim() }
     var deviceName: String
-        get() = devices.firstOrNull()?.name ?: ""
+        get() = firstWled()?.name ?: ""
         set(v) { primary().name = v }
     var ledCount: Int
-        get() = devices.firstOrNull()?.leds ?: 60
+        get() = firstWled()?.leds ?: 60
         set(v) { primary().leds = v.coerceIn(1, 4096) }
+
+    /** Devices that take part in the show. */
+    fun showDevices(): List<Device> = devices.filter { it.enabled && it.host.isNotBlank() }
 
     // ---- flat key/value view ----------------------------------------------------------------
 
     open fun toMap(): MutableMap<String, Any?> = linkedMapOf(
         "outputMode" to outputMode.name,
+        "swarmLayout" to swarmLayout.name,
         "multicast" to multicast,
         "delayMs" to delayMs,
         "sensitivity" to sensitivity,
@@ -117,6 +145,7 @@ open class ShowConfig {
         for ((k, v) in m) runCatching {
             when (k) {
                 "outputMode" -> outputMode = OutputMode.valueOf(v.toString())
+                "swarmLayout" -> swarmLayout = SwarmLayout.valueOf(v.toString())
                 "multicast" -> multicast = bool(v)
                 "delayMs" -> delayMs = num(v).toInt().coerceIn(0, 1000)
                 "sensitivity" -> sensitivity = unit(v)
@@ -147,7 +176,8 @@ open class ShowConfig {
     /** Devices as plain maps (for saving and the remote API). */
     fun devicesToList(): List<Map<String, Any?>> = devices.map {
         linkedMapOf("name" to it.name, "host" to it.host, "leds" to it.leds, "enabled" to it.enabled,
-            "online" to it.online, "audioReactive" to it.hasAudioReactive)
+            "online" to it.online, "audioReactive" to it.hasAudioReactive,
+            "kind" to it.kind.name, "props" to LinkedHashMap(it.props), "error" to it.error, "id" to it.id)
     }
 
     fun devicesFromList(list: List<*>) {
@@ -156,7 +186,10 @@ open class ShowConfig {
             val m = o as? Map<*, *> ?: continue
             val host = m["host"]?.toString()?.trim().orEmpty()
             if (host.isEmpty()) continue
-            devices += Device(m["name"]?.toString().orEmpty(), host, num(m["leds"] ?: 60).toInt().coerceIn(1, 4096), m["enabled"] != false)
+            // Saved before 4.0: no kind, which means WLED.
+            val kind = m["kind"]?.toString()?.let { k -> DeviceKind.entries.firstOrNull { it.name == k } } ?: DeviceKind.WLED
+            val props = (m["props"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value.toString() }.orEmpty()
+            devices += Device(m["name"]?.toString().orEmpty(), host, num(m["leds"] ?: 60).toInt().coerceIn(1, 4096), m["enabled"] != false, kind, props)
         }
     }
 

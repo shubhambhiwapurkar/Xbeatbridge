@@ -1,5 +1,8 @@
 package app.beatbridge
 
+import app.beatbridge.devices.CanvasRole
+import app.beatbridge.devices.DeviceKind
+import app.beatbridge.devices.OutputManager
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -11,8 +14,11 @@ import java.util.concurrent.Executors
  * frames (already delayed for Bluetooth latency), decides what to show (Auto Show or the
  * manual look), renders it for every WLED and sends the packets.
  *
- * Every enabled device gets its own [LightEngine] (strip lengths differ) but they all get the
- * same scene changes from one [ShowDirector], so a room full of WLEDs moves together.
+ * The swarm layout ([ShowConfig.swarmLayout], planned by [app.beatbridge.devices.Swarm]) turns
+ * the lights into canvases. Every canvas gets its own [LightEngine] (lengths differ) but they
+ * all get the same scene changes from one [ShowDirector], so a room full of lights moves
+ * together; [OutputManager] cuts each light's slice out of its canvas and sends it with the
+ * light's own protocol (DDP, Art-Net, sACN, Govee, LIFX, Hue…).
  *
  * Not thread-safe: call [process] from one thread. [requestNextScene], [requestFlash] and
  * [shuffle] may be called from any thread.
@@ -31,7 +37,11 @@ class ShowRunner(
     private var gameLookFor: GameScene? = null
     private var gameLook: Look? = null
     private val gameRnd = java.util.Random(17)
-    private val engines = HashMap<Device, LightEngine>()
+    /** One engine per canvas of the swarm plan (canvas id → engine). */
+    private val engines = HashMap<String, LightEngine>()
+    /** Every light's connection: one output per device. */
+    val outputs = OutputManager()
+    private val rendered = HashMap<String, ByteArray>()
     private val preview = LightEngine(60)
     private val addrs = ConcurrentHashMap<String, InetAddress>()
     private val resolving = ConcurrentHashMap.newKeySet<String>()
@@ -40,7 +50,6 @@ class ShowRunner(
     private val bg = Executors.newSingleThreadExecutor { r -> Thread(r, "bb-net").apply { isDaemon = true } }
     private val multicast: InetAddress = InetAddress.getByName(WledProtocol.SYNC_MULTICAST)
     private val syncBuf = ByteArray(WledProtocol.SYNC_PACKET_SIZE)
-    private var seq = 1
     private var wasAuto: Boolean? = null
     private var lastWledSwitch = 0L
     private var wledScene = ""
@@ -70,15 +79,17 @@ class ShowRunner(
         cfg.palette = Palettes.all.filter { it != cfg.palette }.random()
     }
 
-    fun close() { bg.shutdownNow() }
+    fun close() { bg.shutdownNow(); outputs.closeAll() }
 
     fun process(frame: AudioFrame, dt: Float) {
         val auto = cfg.autoShow
         if (auto != wasAuto) { if (auto) director.reset(); wasAuto = auto }
         val ddp = cfg.outputMode == OutputMode.DDP
-        val devices = cfg.devices.filter { it.enabled && it.host.isNotBlank() }
-        devices.forEach { resolve(it.host) }
-        if (!ddp) devices.forEach { loadWledLists(it.host) }
+        val devices = cfg.showDevices()
+        // WLED's own sound effects (sync packets) only work on WLEDs; every other light is always drawn by BeatBridge.
+        val wleds = devices.filter { it.kind == DeviceKind.WLED }
+        val drawn = if (ddp) devices else devices.filter { it.kind != DeviceKind.WLED }
+        if (!ddp) wleds.forEach { resolve(it.host); loadWledLists(it.host) }
 
         // ---- decide the scene ----------------------------------------------------------
         bpm = if (frame.tempoConfidence >= BeatTracker.CONFIDENT) frame.bpm else 0f
@@ -158,18 +169,21 @@ class ShowRunner(
         flashRequested = false
 
         try {
+            // ---- draw every canvas and send each light its slice ----------------------------
+            val plan = outputs.sync(drawn, cfg.swarmLayout)
+            engines.keys.retainAll(plan.canvases.map { it.id }.toSet())
+            rendered.keys.retainAll(engines.keys)
+            var first: ByteArray? = null
+            for (c in plan.canvases) {
+                val e = engines.getOrPut(c.id) { newEngine(c.pixels) }
+                configure(e, c.pixels)
+                if (c.role == CanvasRole.WASH) e.mirror = false
+                val rgb = e.render(frame, dt)
+                rendered[c.id] = rgb
+                if (first == null) first = rgb.copyOf()
+            }
+            outputs.send(rendered, dt)
             if (ddp) {
-                engines.keys.retainAll(devices.toSet())
-                var first: ByteArray? = null
-                for (d in devices) {
-                    val e = engines.getOrPut(d) { newEngine(d) }
-                    configure(e, d.leds)
-                    val rgb = e.render(frame, dt)
-                    if (first == null) first = rgb.copyOf()
-                    val addr = addrs[d.host] ?: continue
-                    for (p in WledProtocol.ddpPackets(rgb, e.pixelCount, seq)) socket.send(DatagramPacket(p, p.size, addr, WledProtocol.DDP_PORT))
-                }
-                seq = if (seq >= 15) 1 else seq + 1
                 if (first == null) { configure(preview, 60); first = preview.render(frame, dt).copyOf() }
                 previewRgb = first
                 val shown = (engines.values.firstOrNull() ?: preview).look.label
@@ -181,10 +195,10 @@ class ShowRunner(
                 }
             } else {
                 WledProtocol.syncPacket(frame, frame.beat, syncBuf)
-                if (cfg.multicast || devices.isEmpty()) socket.send(DatagramPacket(syncBuf, syncBuf.size, multicast, WledProtocol.SYNC_PORT))
-                else for (d in devices) addrs[d.host]?.let { socket.send(DatagramPacket(syncBuf, syncBuf.size, it, WledProtocol.SYNC_PORT)) }
-                if (auto && change != null && !change.variation) switchWledEffects(devices, change)
-                previewRgb = null
+                if (cfg.multicast || wleds.isEmpty()) socket.send(DatagramPacket(syncBuf, syncBuf.size, multicast, WledProtocol.SYNC_PORT))
+                else for (d in wleds) addrs[d.host]?.let { socket.send(DatagramPacket(syncBuf, syncBuf.size, it, WledProtocol.SYNC_PORT)) }
+                if (auto && change != null && !change.variation) switchWledEffects(wleds, change)
+                previewRgb = first
                 val s = if (!auto) "WLED effects" else if (wledScene.isEmpty()) director.label else "${director.label} — $wledScene"
                 scene = if (gameOn) "$gameLabel — $s" else s
             }
@@ -217,7 +231,7 @@ class ShowRunner(
     }
     private var calmKey = -1
 
-    private fun newEngine(d: Device) = LightEngine(d.leds).also { e ->
+    private fun newEngine(pixels: Int) = LightEngine(pixels).also { e ->
         // Join the show already in progress.
         e.setLook(preview.look, 0f)
         e.accent = preview.accent
