@@ -32,6 +32,7 @@ dependencies {
     implementation("org.slf4j:slf4j-nop:2.0.16")      // silence jmdns logging
     implementation("com.google.zxing:core:3.5.3")     // QR code for the phone remote
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
+    testImplementation("junit:junit:4.13.2")            // headless render checks (BrainRenderTest)
     // JavaFX WebView shows WLED's own web app and settings pages inside BeatBridge.
     for (m in listOf("base", "graphics", "controls", "media", "web", "swing")) {
         implementation("org.openjfx:javafx-$m:21.0.5:$fxPlatform")

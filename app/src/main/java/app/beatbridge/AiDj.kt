@@ -111,8 +111,11 @@ object AiDj : NowPlaying.Listener {
         apply(DjBrain.forTrack(t, energy))
         // Gemini Nano only answers while the app is on screen; the backup model answers any time.
         if (askAi && DjAi.ready) scope.launch {
-            val reply = DjAi.ask(DjBrain.prompt(t, energy, history.dropLast(1), bpm = AudioService.runner?.bpm ?: 0f))
+            val prompt = DjBrain.prompt(t, energy, history.dropLast(1), bpm = AudioService.runner?.bpm ?: 0f)
+            brainLog("Asked the AI DJ about “${t.title}”", BrainStyle.excerpt(prompt))
+            val reply = DjAi.ask(prompt)
             val d = reply?.let { DjBrain.parseAnswer(it) }
+            if (reply != null) brainLog(if (d != null) "AI DJ answered" else "AI DJ's answer wasn't usable", BrainStyle.excerpt(reply))
             if (d != null && NowPlaying.track == t) {
                 apply(d)
                 if (upNext == null) upNext = d.nextSongs.firstOrNull()
@@ -133,6 +136,7 @@ object AiDj : NowPlaying.Listener {
         if (!Settings.autoShow) d.palettes.firstOrNull()?.let { Settings.palette = Palettes.byName(it) }
         AudioService.runner?.requestNextScene()
         note("${if (d.fromAi) "AI" else "Rules"}: ${d.style.label}, ${d.palettes.joinToString(" / ")} (${d.reason})")
+        brainLog("${if (d.fromAi) "AI DJ" else "DJ rules"}: ${d.style.label} style, ${d.palettes.joinToString(" / ")}", d.reason)
         appCtx?.let { Settings.save(it) }
         listener?.onDjChanged()
     }
@@ -181,8 +185,11 @@ object AiDj : NowPlaying.Listener {
             val bpm = r.bpm
             scope.launch {
                 try {
-                    val reply = DjAi.ask(DjBrain.livePrompt(t, sec, energy, bpm, recentLooks.toList()), 100)
+                    val prompt = DjBrain.livePrompt(t, sec, energy, bpm, recentLooks.toList())
+                    brainLog("Asked the AI DJ for the ${sec.label.lowercase()}", BrainStyle.excerpt(prompt))
+                    val reply = DjAi.ask(prompt, 100)
                     val a = reply?.let { DjBrain.parseAnswer(it, defaultStyle = d.style) }
+                    if (reply != null) brainLog(if (a != null) "AI DJ answered" else "AI DJ's answer wasn't usable", BrainStyle.excerpt(reply))
                     if (a != null && NowPlaying.track == t && liveSection == sec)
                         applyLive(a.copy(style = d.style, reason = sec.label, effects = a.effects.ifEmpty { d.effects }), "AI")
                 } finally {
@@ -201,6 +208,8 @@ object AiDj : NowPlaying.Listener {
         recentLooks.addLast("${d.palettes.joinToString("/")} ${fx.joinToString("+")}")
         while (recentLooks.size > 4) recentLooks.removeFirst()
         note("Live: ${liveSection?.label ?: "—"} → ${d.palettes.joinToString(" / ")}, ${fx.joinToString(" + ")} ($who)")
+        brainLog("DJ for the ${liveSection?.label?.lowercase() ?: "song"}: ${d.palettes.joinToString(" / ")}" +
+            (if (fx.isNotEmpty()) ", favouring ${fx.joinToString(" + ")}" else ""), if (who == "AI") "Picked by the AI" else "Picked by the DJ rules for this part")
         listener?.onDjChanged()
     }
 
@@ -225,7 +234,8 @@ object AiDj : NowPlaying.Listener {
     }
 
     /** Runs a voice or typed command; returns what to tell the user. */
-    fun command(text: String, ctx: Context, done: (String) -> Unit) {
+    fun command(text: String, ctx: Context, done0: (String) -> Unit) {
+        val done: (String) -> Unit = { msg -> if (text.isNotBlank()) brainLog("You asked: “${text.trim()}”", msg); done0(msg) }
         when (val c = DjBrain.parseCommand(text)) {
             is DjCommand.Unknown -> {
                 if (!DjAi.ready) { done("Didn't catch that. Try \"more energy\", \"make it blue\" or \"play …\"."); return }
@@ -272,6 +282,9 @@ object AiDj : NowPlaying.Listener {
 
     /** Your command wins: the live DJ waits 90 s before re-picking. */
     private fun holdLive() { holdUntilMs = android.os.SystemClock.elapsedRealtime() + 90_000; lastLiveMs = holdUntilMs }
+
+    /** Shows the DJ's thinking in the Brain panel (only while the show runs). */
+    private fun brainLog(text: String, reason: String) = AudioService.runner?.brain?.log(text, reason, BrainEvent.Kind.DJ)
 
     private fun note(s: String) {
         log.addFirst(s)

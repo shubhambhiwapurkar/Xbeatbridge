@@ -1,6 +1,7 @@
 package app.beatbridge.desktop
 
 import app.beatbridge.Effect
+import app.beatbridge.BrainApi
 import app.beatbridge.MiniJson
 import app.beatbridge.Palettes
 import app.beatbridge.ShowStyle
@@ -23,6 +24,7 @@ import java.util.concurrent.Executors
  *  POST /api/action  {action} start | stop | shuffle | flash | next
  *  POST /api/device  {host, enabled}
  *  GET  /api/live             bands, beat, volume, rgb (base64, ≤64 px), scene
+ *  GET  /api/brain            what the show is doing and its last 20 decisions, newest first
  */
 object RemoteServer {
     @Volatile var port = 0
@@ -63,6 +65,7 @@ object RemoteServer {
                 }
                 "/api/state" -> sendJson(ex, state())
                 "/api/live" -> sendJson(ex, live())
+                "/api/brain" -> sendJson(ex, brainJson())
                 "/api/config" -> {
                     DesktopConfig.applyMap(json()); DesktopConfig.save(); changes.value++
                     sendJson(ex, state())
@@ -150,6 +153,9 @@ object RemoteServer {
         }
         return mapOf("bands" to l.frame.bands.toList(), "beat" to l.frame.beat, "volume" to l.frame.volumeSmooth.toInt(), "rgb" to b64, "scene" to l.scene, "gameLabel" to (DesktopShow.runner?.gameLabel ?: ""))
     }
+
+    private fun brainJson(): Map<String, Any?> = BrainApi.json(DesktopShow.runner?.brain, DesktopShow.live.value?.scene.orEmpty(),
+        DesktopShow.runner?.director?.section?.label.orEmpty())
 
     private fun sendJson(ex: HttpExchange, v: Any?) = send(ex, 200, "application/json; charset=utf-8", MiniJson.stringify(v).toByteArray())
 

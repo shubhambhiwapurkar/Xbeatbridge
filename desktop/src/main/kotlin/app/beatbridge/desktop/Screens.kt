@@ -107,6 +107,8 @@ fun LiveScreen(version: Int, bump: () -> Unit) {
             }
         }
 
+        BrainCard()
+
         Card(title = "Show", subtitle = "Auto Show directs the lights like a concert: it changes scenes on phrases and hits the drops.") {
             Segmented(listOf("Auto Show", "Manual"), if (cfg.autoShow) 0 else 1) { cfg.autoShow = it == 0; changed(bump) }
             if (cfg.autoShow) {

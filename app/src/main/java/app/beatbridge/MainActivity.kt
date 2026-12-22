@@ -42,6 +42,11 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
     private lateinit var tempoText: TextView
     private lateinit var deviceChip: TextView
     private lateinit var liveDynamic: LinearLayout
+    // Brain panel: one shared history for the Live tab's panel and the full-screen one.
+    private val brainFeed = BrainFeed()
+    private val sceneWatcher = SceneWatcher()
+    private lateinit var brainPanel: BrainPanel
+    private var brainFull: BrainPanel? = null
 
     // Pages and navigation
     private val pages = ArrayList<ScrollView>()
@@ -115,6 +120,13 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         spectrum.update(frame)
         if (rgb != null) { lastPreviewPixels = rgb.size / 3; strip.update(rgb, lastPreviewPixels) } else strip.clear()
         sceneText.text = scene
+        val runner = AudioService.runner
+        val brain = runner?.brain
+        val section = if (Settings.autoShow && Settings.outputMode == OutputMode.DDP) runner?.director?.section?.label.orEmpty() else ""
+        brainFeed.push(frame, brain?.snapshot, section)
+        sceneWatcher.observe(brain, scene)
+        brainPanel.brain = brain; brainPanel.refresh(scene)
+        brainFull?.let { it.brain = brain; it.refresh(scene) }
         tempoText.text = if (Settings.gameMode) AudioService.runner?.gameLabel?.let { if (it.isEmpty()) "Game mode · listening…" else "Game · $it" }.orEmpty()
                          else tempoLabel(frame)
     }
@@ -130,7 +142,10 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         statusText.text = text
         startButton.text = if (running) "■  Stop the show" else "▶  Start the show"
         startButton.background = if (running) rounded(UiColors.surface2, 30, UiColors.stroke) else accentGradient(30)
-        if (!running) { spectrum.clear(); strip.clear(); sceneText.text = ""; tempoText.text = "" }
+        if (!running) {
+            spectrum.clear(); strip.clear(); sceneText.text = ""; tempoText.text = ""
+            brainFeed.clear(); brainPanel.clear(); brainFull?.clear()
+        }
     }
 
     // ---- shell: pages + bottom navigation ----------------------------------------------------
@@ -229,6 +244,11 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
         p.addView(startButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60)).apply { topMargin = dp(14) })
         statusText = text("", 13.5f, UiColors.dim).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
         p.addView(statusText)
+
+        brainPanel = BrainPanel(this, brainFeed, full = false) {
+            if (brainFull == null) brainFull = BrainPanel.showFullScreen(this, brainFeed, { AudioService.runner?.brain }) { brainFull = null }
+        }
+        p.addView(brainPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
 
         liveDynamic = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         p.addView(liveDynamic)

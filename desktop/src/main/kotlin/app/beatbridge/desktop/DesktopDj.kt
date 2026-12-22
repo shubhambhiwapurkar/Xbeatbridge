@@ -163,6 +163,8 @@ object DesktopDj {
         }
         val fx = d.effects.take(2).mapNotNull { n -> Effect.entries.firstOrNull { it.name == n }?.label }
         liveLine.value = "Live · ${sec.label}: ${d.palettes.joinToString(" / ")} · ${fx.joinToString(" + ")}"
+        brainLog("DJ for the ${sec.label.lowercase()}: ${d.palettes.joinToString(" / ")}" + (if (fx.isNotEmpty()) ", favouring ${fx.joinToString(" + ")}" else ""),
+            if (changed) "The song moved into a new part" else "Fresh look after a while in the same part")
         DesktopConfig.save(); RemoteServer.changes.value++
     }
 
@@ -190,6 +192,7 @@ object DesktopDj {
         DesktopConfig.djEffects = d.effects
         if (!DesktopConfig.autoShow) d.palettes.firstOrNull()?.let { DesktopConfig.palette = Palettes.byName(it) }
         DesktopShow.runner?.requestNextScene()
+        brainLog("${if (d.fromAi) "AI DJ" else "DJ rules"}: ${d.style.label} style, ${d.palettes.joinToString(" / ")}", d.reason)
         DesktopConfig.save(); RemoteServer.changes.value++
     }
 
@@ -214,8 +217,12 @@ object DesktopDj {
         }
         cfg.save(); RemoteServer.changes.value++
         reply.value = msg
+        if (text.isNotBlank()) brainLog("You asked: “${text.trim()}”", msg)
         return msg
     }
+
+    /** Shows the DJ's thinking in the Brain panel (only while the show runs). */
+    private fun brainLog(text: String, reason: String) = DesktopShow.runner?.brain?.log(text, reason, app.beatbridge.BrainEvent.Kind.DJ)
 
     private fun send(cmd: String): Boolean = runCatching { stdin!!.apply { write(cmd + "\n"); flush() } }.isSuccess
 

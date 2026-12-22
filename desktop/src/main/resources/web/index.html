@@ -148,6 +148,21 @@ main {
 }
 .scene-label { font-size: 12px; color: var(--dim); margin-top: 12px; font-weight: 600; letter-spacing: .02em; }
 
+/* ---------- Brain ---------- */
+.brain-look { font-size: 16.5px; font-weight: 700; margin-top: 4px; line-height: 1.35; }
+.brain-layers { list-style: none; margin-top: 4px; }
+.brain-layers li { font-size: 13px; color: var(--dim); margin-top: 3px; }
+.brain-layers li::before { content: "• "; }
+.bev { display: flex; gap: 10px; padding: 10px 12px; border-radius: 14px; background: var(--bg); margin-top: 6px; }
+.bev.new { background: var(--surface); border: 1px solid var(--k); }
+.bev .ic { width: 26px; height: 26px; border-radius: 12px; display: grid; place-items: center; flex: none; font-size: 13px; color: #fff;
+  background: color-mix(in srgb, var(--k) 35%, transparent); }
+.bev .bd { flex: 1; min-width: 0; }
+.bev .top { display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; font-weight: 800; letter-spacing: .06em; color: var(--k); }
+.bev .top span { color: var(--dim); font-weight: 600; letter-spacing: 0; font-size: 11px; }
+.bev b { display: block; font-size: 14px; margin-top: 2px; }
+.bev small { display: block; font-size: 12.5px; color: var(--dim); margin-top: 2px; line-height: 1.4; }
+
 /* ---------- Big start button ---------- */
 .big-btn {
   position: relative; width: 100%; height: 64px; border-radius: 999px;
@@ -457,6 +472,15 @@ input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 
       </div>
     </div>
 
+
+    <div class="card" id="brainCard">
+      <div class="card-head"><h3>Brain</h3><span class="sub" id="brainTempo"></span></div>
+      <p class="eyebrow">What the lights are doing</p>
+      <p class="brain-look" id="brainLook">Waiting for music</p>
+      <ul class="brain-layers" id="brainLayers"></ul>
+      <p class="eyebrow" style="margin-top:14px">Decisions</p>
+      <div id="brainFeed"><p class="hint">Start the show: every move the show makes appears here, with the reason.</p></div>
+    </div>
 
     <div class="card" id="gameCard">
       <div class="card-head"><h3>Game mode</h3><span class="sub">experimental</span></div>
@@ -1614,6 +1638,34 @@ async function boot() {
     try { const r = await stateCall('POST', '/api/command', { text }); reply.textContent = r.reply || ''; }
     catch (e) { reply.textContent = ''; toast("Couldn't reach BeatBridge", true); markFailed(); }
   });
+})();
+
+/* ---- Brain card: what the show decides and why (polls /api/brain once a second) ---- */
+(function () {
+  const look = $('#brainLook'), layers = $('#brainLayers'), feed = $('#brainFeed'), tempo = $('#brainTempo');
+  const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function ago(ms) { const s = Math.max(0, Math.round(ms / 1000)); return s < 3 ? 'now' : s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min' : Math.floor(s / 3600) + ' h'; }
+  function render(b) {
+    look.textContent = b.look || 'Waiting for music';
+    layers.innerHTML = (b.layers || []).map((l) => '<li>' + esc(l) + '</li>').join('');
+    tempo.textContent = [b.bpm ? b.bpm + ' BPM' : '', b.section || '', b.key || ''].filter(Boolean).join(' · ');
+    const ev = b.events || [];
+    feed.innerHTML = ev.length ? ev.map((e, i) =>
+      '<div class="bev' + (i === 0 ? ' new' : '') + '" style="--k:' + e.color + '"><span class="ic">' + esc(e.icon) + '</span><div class="bd">' +
+      '<div class="top">' + esc(e.label.toUpperCase()) + '<span>' + ago(e.agoMs) + '</span></div><b>' + esc(e.text) + '</b>' +
+      (e.reason ? '<small>' + esc(e.reason) + '</small>' : '') + '</div></div>').join('')
+      : '<p class="hint">Start the show: every move the show makes appears here, with the reason.</p>';
+  }
+  async function poll() {
+    if (document.hidden || currentTab !== 'live') return;
+    try {
+      const b = demo ? { look: 'Bass paints a violet spectrum from the centre; kicks fire white comets outward', layers: ['Spectrum from the centre', 'Comets on the kick', 'Sparkles on the hats'], bpm: 124, section: 'Drop',
+        events: [{ agoMs: 1500, text: 'Drop: everything hits on the kick', reason: 'Energy jumped after an 8-bar build-up', kind: 'SECTION', label: 'Music', icon: '◆', color: '#B57BFF' }] }
+        : await http('GET', '/api/brain', null, 2500);
+      render(b);
+    } catch (e) { /* the live loop shows the offline banner */ }
+  }
+  setInterval(poll, 1000);
 })();
 
 boot();
