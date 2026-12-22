@@ -23,6 +23,8 @@ class ShowRunner(
     private val onError: (String?) -> Unit = {},
 ) {
     val director = ShowDirector()
+    /** What the show hears and decides, for the Brain panel. */
+    val brain = Brain()
     /** Game mode: listens for engines, gunfire, sirens and music (runs only while [ShowConfig.gameMode] is on). */
     val game = GameDirector()
     private var gameWasOn = false
