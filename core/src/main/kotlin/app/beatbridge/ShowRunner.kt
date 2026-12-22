@@ -33,6 +33,12 @@ class ShowRunner(
     private val gameRnd = java.util.Random(17)
     private val engines = HashMap<Device, LightEngine>()
     private val preview = LightEngine(60)
+    /** Live mode: the light jockey, and one renderer per light. */
+    val live = LiveDirector(brain)
+    private val liveRenderers = HashMap<Device, LiveRenderer>()
+    private val livePreview = LiveRenderer(live, 60)
+    private var liveWas: Boolean? = null
+    private var classicSnapAt = 0L
     private val addrs = ConcurrentHashMap<String, InetAddress>()
     private val resolving = ConcurrentHashMap.newKeySet<String>()
     private val wledFx = ConcurrentHashMap<String, List<String>>()
@@ -83,6 +89,12 @@ class ShowRunner(
         // ---- decide the scene ----------------------------------------------------------
         bpm = if (frame.tempoConfidence >= BeatTracker.CONFIDENT) frame.bpm else 0f
         var change: SceneChange? = null
+        val liveOn = auto && ddp && cfg.liveEngine
+        if (liveOn != liveWas) {
+            if (liveWas != null || liveOn) brain.log(if (liveOn) "Live engine on" else "Classic Auto Show", if (liveOn)
+                "Generative looks that follow the music frame by frame" else "Effects from the library, chosen per section", BrainEvent.Kind.LOOK)
+            liveWas = liveOn
+        }
         if (auto) {
             director.style = cfg.showStyle
             director.allowStrobe = cfg.allowStrobe
@@ -90,7 +102,7 @@ class ShowRunner(
             director.preferredEffects = cfg.djEffects
             director.allowZones = cfg.autoZones
             change = director.update(frame, dt)
-            if (nextRequested) { nextRequested = false; change = director.forceNext() }
+            if (nextRequested) { nextRequested = false; change = director.forceNext(); if (liveOn) live.forceNext() }
         } else nextRequested = false
 
         // ---- game mode: what does the game sound like? -------------------------------------
@@ -108,6 +120,22 @@ class ShowRunner(
         } else gameLabel = ""
         val takeover = gameOn && ddp && game.scene != GameScene.MUSIC
         val gLook = if (takeover) gameSceneLook() else null
+        val useLive = liveOn && !takeover
+        if (liveOn) {
+            live.allowStrobe = cfg.allowStrobe
+            live.preferredPalettes = cfg.djPalettes
+            live.preferredEffects = cfg.djEffects
+            live.speed = cfg.speedMultiplier()
+            live.devices = devices.size.coerceAtLeast(1)
+            live.update(frame, dt, director, change)
+        } else {
+            if (auto && change != null && !change.variation) brain.log(change.reason, change.look.label, BrainEvent.Kind.LOOK)
+            classicSnapshot(frame)
+        }
+        if (useLive) {
+            for (r in liveRenderers.values) liveOverlays(r, gameOn)
+            liveOverlays(livePreview, gameOn)
+        }
 
         val allEngines = engines.values + preview
         val manualLook = if (auto) null else manualLook()
@@ -160,20 +188,23 @@ class ShowRunner(
         try {
             if (ddp) {
                 engines.keys.retainAll(devices.toSet())
+                liveRenderers.keys.retainAll(devices.toSet())
                 var first: ByteArray? = null
-                for (d in devices) {
-                    val e = engines.getOrPut(d) { newEngine(d) }
-                    configure(e, d.leds)
-                    val rgb = e.render(frame, dt)
+                for ((slot, d) in devices.withIndex()) {
+                    val rgb = renderFor(d, slot, devices.size, useLive, frame, dt)
                     if (first == null) first = rgb.copyOf()
                     val addr = addrs[d.host] ?: continue
-                    for (p in WledProtocol.ddpPackets(rgb, e.pixelCount, seq)) socket.send(DatagramPacket(p, p.size, addr, WledProtocol.DDP_PORT))
+                    for (p in WledProtocol.ddpPackets(rgb, rgb.size / 3, seq)) socket.send(DatagramPacket(p, p.size, addr, WledProtocol.DDP_PORT))
                 }
                 seq = if (seq >= 15) 1 else seq + 1
-                if (first == null) { configure(preview, 60); first = preview.render(frame, dt).copyOf() }
+                if (first == null) {
+                    first = if (useLive) { configureLive(livePreview, 60, 0, 1); livePreview.render(frame, dt).copyOf() }
+                    else { configure(preview, 60); preview.render(frame, dt).copyOf() }
+                }
                 previewRgb = first
                 val shown = (engines.values.firstOrNull() ?: preview).look.label
                 scene = when {
+                    useLive -> if (gameOn) "$gameLabel — ${live.label}" else live.label
                     takeover -> "$gameLabel — $shown"
                     gameOn -> "$gameLabel — ${if (auto) "${director.label} — $shown" else shown}"
                     auto -> "${director.label} — $shown"
@@ -216,6 +247,47 @@ class ShowRunner(
         return look
     }
     private var calmKey = -1
+
+    /**
+     * One light's pixels for this frame: from Live mode's renderer, or the classic engine.
+     * [slot] / [slots] place the light among all lights in the show (Live mode coordinates them).
+     */
+    private fun renderFor(d: Device, slot: Int, slots: Int, useLive: Boolean, frame: AudioFrame, dt: Float): ByteArray {
+        if (useLive) {
+            val r = liveRenderers.getOrPut(d) { LiveRenderer(live, d.leds) }
+            configureLive(r, d.leds, slot, slots)
+            return r.render(frame, dt)
+        }
+        val e = engines.getOrPut(d) { newEngine(d) }
+        configure(e, d.leds)
+        return e.render(frame, dt)
+    }
+
+    private fun configureLive(r: LiveRenderer, leds: Int, slot: Int, slots: Int) {
+        r.pixelCount = leds
+        r.slot = slot; r.slots = slots
+        r.flip = cfg.flip
+        r.brightness = cfg.brightness
+        r.richColors = cfg.richColors
+    }
+
+    private fun liveOverlays(r: LiveRenderer, gameOn: Boolean) {
+        if (flashRequested) r.flash(1f)
+        if (gameOn) for (ev in game.events) r.gameEvent(ev.type, ev.strength)
+    }
+
+    /** Classic mode still tells the Brain panel what it hears and shows. */
+    private fun classicSnapshot(f: AudioFrame) {
+        val now = System.nanoTime()
+        if (now - classicSnapAt < 100_000_000L) return
+        classicSnapAt = now
+        brain.snapshot = BrainSnapshot(
+            bpm = f.bpm, tempoConfidence = f.tempoConfidence, section = director.section.label.removeSuffix("!"),
+            energy = f.volumeSmooth / 255f, kick = f.kick, snare = f.snare, hat = f.hat,
+            key = if (f.keyClass >= 0) "${AudioFrame.NOTE_NAMES[f.keyClass]} centre" else "",
+            mel = f.mel.copyOf(), chroma = f.chroma.copyOf(), look = scene, layers = listOf(scene),
+        )
+    }
 
     private fun newEngine(d: Device) = LightEngine(d.leds).also { e ->
         // Join the show already in progress.

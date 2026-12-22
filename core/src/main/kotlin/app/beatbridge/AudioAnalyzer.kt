@@ -3,12 +3,14 @@ package app.beatbridge
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -40,6 +42,17 @@ class AudioFrame(
     /** 0..3 beat within the bar; [downbeat] is true on the frame beat 1 lands. */
     val beatInBar: Int = 0,
     val downbeat: Boolean = false,
+    /**
+     * LedFx-style mel spectrum: [AudioAnalyzer.MEL_BANDS] bands from 30 Hz to 16 kHz, each 0..1 against its
+     * own recent loudest (fast attack ~5 ms, release ~70 ms). Empty on frames from old code paths.
+     */
+    val mel: FloatArray = EMPTY,
+    /** 12 pitch classes (C, C#, … B), 0..1 with the loudest at 1, smoothed ~0.2 s. Empty when unknown. */
+    val chroma: FloatArray = EMPTY,
+    /** Loudest pitch class right now (0 = C … 11 = B), or -1. */
+    val pitchClass: Int = -1,
+    /** Pitch class that has dominated the last ~8 s (the song's rough key centre), or -1. */
+    val keyClass: Int = -1,
     /** 0..1 spectral brightness (centroid, 300 Hz → 5 kHz on a log scale): rises in filter sweeps and build-ups. */
     val brightness: Float = 0.5f,
     /** 0..1 spectral flatness over 100 Hz–8 kHz (geometric / arithmetic mean of the magnitudes): ~0.85 white noise, near 0 a pure tone. */
@@ -62,6 +75,8 @@ class AudioFrame(
     val midPeakTonality: Float = 0f,
 ) {
     companion object {
+        val EMPTY = FloatArray(0)
+        val NOTE_NAMES = arrayOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
         val SILENT = AudioFrame(0, IntArray(16), 0f, 0f, false, 1f, 0f, 0f, 0f, 0f)
     }
 }
@@ -86,10 +101,22 @@ class AudioAnalyzer(
             1421f, 1895f, 2412f, 3015f, 3704f, 4479f, 7106f, 9259f,
         )
         private const val SILENCE_DB = -75f
+        /** Number of mel bands in [AudioFrame.mel]. */
+        const val MEL_BANDS = 32
     }
 
     /** 0..1; higher = more reactive (less dynamic range needed to light up). */
     @Volatile var sensitivity = 0.5f
+
+    // Per-frame constants were tuned at a 1024-sample hop; scale them so any hop behaves the same in time.
+    private val hk = hopSize / 1024f
+    /** Loudness is measured over ~21 ms whatever the hop, so levels and dips mean the same at any hop. */
+    private val rmsWindow = maxOf(hopSize, (0.0213f * sampleRate).roundToInt()).coerceAtMost(fftSize)
+    private val volAttack = 0.4f.pow(hk)
+    private val volRelease = 0.85f.pow(hk)
+    private val bandRelease = 0.85f.pow(hk)
+    private val brightAlpha = 1f - 0.85f.pow(hk)
+    private val peakKeep = 0.995f.pow(hk)
 
     private val window = FloatArray(fftSize) { (0.5 - 0.5 * cos(2 * PI * it / (fftSize - 1))).toFloat() }
     private val windowSum = window.sum()
@@ -114,7 +141,7 @@ class AudioAnalyzer(
     private var volSmooth = 0f
 
     // Beat detection: spectral flux in the bass range against its recent history.
-    private val fluxHistory = FloatArray(43)
+    private val fluxHistory = FloatArray((43f / hk).roundToInt().coerceAtLeast(8))
     private var fluxPos = 0
     private var lastBeatNanos = 0L
     private var bassLoBin = 0
@@ -123,10 +150,10 @@ class AudioAnalyzer(
     // Drum onsets and the beat clock.
     private val logMag = FloatArray(fftSize / 2)
     private val prevLog = FloatArray(fftSize / 2)
-    private val kickCh = OnsetChannel(1.5f, 150_000_000L, 0.15f)
-    private val snareCh = OnsetChannel(1.6f, 120_000_000L, 0.3f)
-    private val hatCh = OnsetChannel(1.4f, 60_000_000L, 0.12f)
-    private val impactCh = OnsetChannel(1.5f, 70_000_000L, 0.15f)
+    private val kickCh = OnsetChannel(1.5f, 150_000_000L, 0.15f, hk)
+    private val snareCh = OnsetChannel(1.6f, 120_000_000L, 0.3f, hk)
+    private val hatCh = OnsetChannel(1.4f, 60_000_000L, 0.12f, hk)
+    private val impactCh = OnsetChannel(1.5f, 70_000_000L, 0.15f, hk)
     private val tracker = BeatTracker(sampleRate.toFloat() / hopSize)
     private var brightSmooth = 0.5f
     private var rawBeatCount = 0
@@ -146,7 +173,56 @@ class AudioAnalyzer(
     private var midPeak = 1e-6f
     private var highPeak = 1e-6f
 
+    // ---- mel bands and chroma ----------------------------------------------------------------
+    private val melLo = IntArray(MEL_BANDS)
+    private val melHi = IntArray(MEL_BANDS)
+    private val melW = FloatArray(fftSize / 2 * 2)          // triangular weights, packed per band
+    private val melOff = IntArray(MEL_BANDS)
+    private val melPeak = FloatArray(MEL_BANDS) { 1e-4f }
+    private val melNow = FloatArray(MEL_BANDS)
+    private var melGlobal = 1e-4f
+    private val melAttack: Float
+    private val melRelease: Float
+    private val melPeakKeep: Float
+    private val chromaOf = IntArray(fftSize / 2) { -1 }
+    private val chromaRaw = FloatArray(12)
+    private val chromaNow = FloatArray(12)
+    private val chromaSlow = FloatArray(12)
+    private val chromaAlpha: Float
+    private val chromaSlowAlpha: Float
+
     init {
+        val dt = hopSize.toFloat() / sampleRate
+        melAttack = 1f - exp(-dt / 0.005f)
+        melRelease = 1f - exp(-dt / 0.07f)
+        melPeakKeep = exp(-dt / 6f)                          // the reference forgets over ~6 s
+        chromaAlpha = 1f - exp(-dt / 0.2f)
+        chromaSlowAlpha = 1f - exp(-dt / 8f)
+        fun toMel(f: Float) = 2595f * log10(1f + f / 700f)
+        fun fromMel(m: Float) = 700f * (10f.pow(m / 2595f) - 1f)
+        val mLo = toMel(30f); val mHi = toMel(min(16000f, sampleRate / 2f - binHz))
+        var off = 0
+        for (b in 0 until MEL_BANDS) {
+            val f0 = fromMel(mLo + (mHi - mLo) * b / (MEL_BANDS + 1))
+            val f1 = fromMel(mLo + (mHi - mLo) * (b + 1) / (MEL_BANDS + 1))
+            val f2 = fromMel(mLo + (mHi - mLo) * (b + 2) / (MEL_BANDS + 1))
+            var lo = (f0 / binHz).toInt().coerceIn(1, fftSize / 2 - 2)
+            var hi = ceil(f2 / binHz).toInt().coerceIn(lo + 1, fftSize / 2 - 1)
+            val c = f1 / binHz
+            if (hi - lo < 2) { lo = (c.toInt()).coerceIn(1, fftSize / 2 - 2); hi = lo + 1 }
+            melLo[b] = lo; melHi[b] = hi; melOff[b] = off
+            for (k in lo..hi) {
+                val w = if (k <= c) (k - f0 / binHz) / max(c - f0 / binHz, 1e-3f) else (f2 / binHz - k) / max(f2 / binHz - c, 1e-3f)
+                melW[off + k - lo] = w.coerceIn(0.15f, 1f)
+            }
+            off += hi - lo + 1
+        }
+        // Chroma from 200 Hz–5 kHz, where a bin is narrower than a semitone-ish.
+        for (k in bin(200f)..bin(5000f)) {
+            val f = k * binHz
+            val midi = 69f + 12f * log2(f / 440f)
+            chromaOf[k] = ((midi.roundToInt() % 12) + 12) % 12
+        }
         for (b in 0 until NUM_BANDS) {
             // A bin belongs to the band its centre frequency falls in: [lo, hi).
             val lo = ceil(BAND_EDGES_HZ[b] / binHz).toInt().coerceIn(1, fftSize / 2 - 1)
@@ -186,7 +262,7 @@ class AudioAnalyzer(
             val s = ring[(ringPos + i) % fftSize]
             re[i] = s * window[i]
             im[i] = 0f
-            if (i >= fftSize - hopSize) sumSq += (s * s).toDouble()
+            if (i >= fftSize - rmsWindow) sumSq += (s * s).toDouble()
         }
         fft(re, im)
         val scale = 2f / windowSum
@@ -194,18 +270,18 @@ class AudioAnalyzer(
             mag[k] = sqrt(re[k] * re[k] + im[k] * im[k]) * scale
         }
 
-        val rms = sqrt(sumSq / hopSize).toFloat()
+        val rms = sqrt(sumSq / rmsWindow).toFloat()
         val rmsDb = toDb(rms)
         val silent = rmsDb < SILENCE_DB
 
         // ---- Volume (0..255), auto-gain against a slowly decaying peak -------------------
-        volPeakDb = max(volPeakDb - 0.04f, max(rmsDb, -45f))
+        volPeakDb = max(volPeakDb - 0.04f * hk, max(rmsDb, -45f))
         val volRange = 40f - 15f * sensitivity
         var vol = ((rmsDb - (volPeakDb - volRange)) / volRange).coerceIn(0f, 1f)
         vol = vol.pow(1.6f)
         if (silent) vol = 0f
         val volumeRaw = vol * 255f
-        volSmooth = if (volumeRaw > volSmooth) volSmooth * 0.4f + volumeRaw * 0.6f else volSmooth * 0.85f + volumeRaw * 0.15f
+        volSmooth = if (volumeRaw > volSmooth) volSmooth * volAttack + volumeRaw * (1 - volAttack) else volSmooth * volRelease + volumeRaw * (1 - volRelease)
 
         // ---- 16 GEQ bands -----------------------------------------------------------------
         val bandDb = FloatArray(NUM_BANDS)
@@ -217,7 +293,7 @@ class AudioAnalyzer(
             bandDb[b] = toDb(r) + bandTiltDb[b]
             frameMaxDb = max(frameMaxDb, bandDb[b])
         }
-        bandPeakDb = max(bandPeakDb - 0.05f, max(frameMaxDb, -55f))
+        bandPeakDb = max(bandPeakDb - 0.05f * hk, max(frameMaxDb, -55f))
         val range = 45f - 20f * sensitivity
         val gamma = 2.2f - 1.0f * sensitivity
         val bands = IntArray(NUM_BANDS)
@@ -225,7 +301,7 @@ class AudioAnalyzer(
             var v = ((bandDb[b] - (bandPeakDb - range)) / range).coerceIn(0f, 1f).pow(gamma)
             if (silent) v = 0f
             // WLED-like response: fast attack, ~0.85 decay per frame.
-            smoothBands[b] = if (v > smoothBands[b]) v else smoothBands[b] * 0.85f + v * 0.15f
+            smoothBands[b] = if (v > smoothBands[b]) v else smoothBands[b] * bandRelease + v * (1 - bandRelease)
             bands[b] = (smoothBands[b] * 254f + 0.5f).toInt().coerceIn(0, 254)
         }
 
@@ -304,21 +380,58 @@ class AudioAnalyzer(
         val outBeat = if (locked) tick else beat
         val beatInBar = if (locked) tracker.beatInBar else rawBeatCount % 4
 
+        // ---- mel spectrum (LedFx-style) and chroma ------------------------------------------
+        val mel = FloatArray(MEL_BANDS)
+        var frameMel = 0f
+        for (b in 0 until MEL_BANDS) {
+            var p = 0f
+            val lo = melLo[b]; val off = melOff[b]
+            for (k in lo..melHi[b]) { val m = mag[k]; p += m * m * melW[off + k - lo] }
+            val v = sqrt(p)
+            melPeak[b] = max(melPeak[b] * melPeakKeep, v)
+            frameMel = max(frameMel, v)
+            // Against its own loudest, but never more than 12 dB below the loudest band: quiet
+            // bands must not light up on noise.
+            val ref = max(melPeak[b], melGlobal * 0.25f)
+            val x = if (silent) 0f else (v / ref).coerceIn(0f, 1f)
+            val target = x * x * (3 - 2 * x)
+            melNow[b] += (target - melNow[b]) * (if (target > melNow[b]) melAttack else melRelease)
+            mel[b] = melNow[b]
+        }
+        melGlobal = max(melGlobal * melPeakKeep, frameMel)
+        chromaRaw.fill(0f)
+        for (k in chromaOf.indices) { val c = chromaOf[k]; if (c >= 0) chromaRaw[c] += mag[k] * mag[k] }
+        var cMax = 1e-12f
+        for (c in 0 until 12) cMax = max(cMax, chromaRaw[c])
+        val chroma = FloatArray(12)
+        var pitch = -1; var pitchV = 0f; var key = -1; var keyV = 0f
+        for (c in 0 until 12) {
+            val x = if (silent) 0f else chromaRaw[c] / cMax
+            chromaNow[c] += (x - chromaNow[c]) * chromaAlpha
+            if (!silent) chromaSlow[c] += (x - chromaSlow[c]) * chromaSlowAlpha
+            chroma[c] = chromaNow[c]
+            if (chromaNow[c] > pitchV) { pitchV = chromaNow[c]; pitch = c }
+            if (chromaSlow[c] > keyV) { keyV = chromaSlow[c]; key = c }
+        }
+        var cm = 1e-6f
+        for (c in 0 until 12) cm = max(cm, chroma[c])
+        for (c in 0 until 12) chroma[c] /= cm
+
         // ---- brightness: spectral centroid ---------------------------------------------------
         var wSum = 0f; var mSum = 0f
         for (k in bin(100f)..bin(12000f)) { wSum += mag[k] * k; mSum += mag[k] }
         if (mSum > 1e-7f && !silent) {
             val centroidHz = wSum / mSum * binHz
             val b = (ln(centroidHz.coerceIn(300f, 5000f) / 300f) / ln(5000f / 300f))
-            brightSmooth += (b - brightSmooth) * 0.15f
+            brightSmooth += (b - brightSmooth) * brightAlpha
         }
 
         // ---- bass / mid / high, each 0..1 against its own decaying peak ----------------
         fun range(lo: Int, hi: Int): Float { var s = 0f; for (b in lo..hi) s += smoothBands[b]; return s / (hi - lo + 1) }
         val bassRaw = range(0, 3); val midRaw = range(4, 10); val highRaw = range(11, 15)
-        bassPeak = max(bassPeak * 0.995f, max(bassRaw, 0.2f))
-        midPeak = max(midPeak * 0.995f, max(midRaw, 0.2f))
-        highPeak = max(highPeak * 0.995f, max(highRaw, 0.2f))
+        bassPeak = max(bassPeak * peakKeep, max(bassRaw, 0.2f))
+        midPeak = max(midPeak * peakKeep, max(midRaw, 0.2f))
+        highPeak = max(highPeak * peakKeep, max(highRaw, 0.2f))
 
         return AudioFrame(
             timeNanos = timeNanos,
@@ -340,6 +453,10 @@ class AudioAnalyzer(
             beatInBar = beatInBar,
             downbeat = outBeat && beatInBar == 0,
             brightness = brightSmooth,
+            mel = mel,
+            chroma = chroma,
+            pitchClass = if (silent) -1 else pitch,
+            keyClass = if (keyV > 0.05f) key else -1,
             flatness = flatness,
             impact = impact,
             peakTonality = peakTonality,
@@ -382,8 +499,10 @@ class AudioAnalyzer(
  * Adaptive onset picker for one frequency range: a hit is a rising flux value above the mean
  * plus [k] standard deviations of the last ~0.5 s, at most once per [minGapNanos].
  */
-private class OnsetChannel(private val k: Float, private val minGapNanos: Long, private val minRel: Float) {
-    private val hist = FloatArray(24)
+private class OnsetChannel(private val k: Float, private val minGapNanos: Long, private val minRel: Float, hk: Float = 1f) {
+    private val hist = FloatArray((24f / hk).roundToInt().coerceAtLeast(8))
+    private val longKeep = 0.99995f.pow(hk)
+    private val keep = 0.998f.pow(hk)
     private var pos = 0
     private var filled = 0
     private var last = Long.MIN_VALUE / 2
@@ -403,8 +522,8 @@ private class OnsetChannel(private val k: Float, private val minGapNanos: Long, 
         // The reference decays so quieter songs still register, but never below a third of the
         // loudest hit of the last few minutes: after a drum has been absent for a while, leakage
         // from other drums must not suddenly count as hits.
-        longPeak = max(longPeak * 0.99995f, flux)
-        peak = max(max(peak * 0.998f, flux), longPeak * 0.33f)
+        longPeak = max(longPeak * longKeep, flux)
+        peak = max(max(peak * keep, flux), longPeak * 0.33f)
         val hit = open && filled == hist.size && flux > mean + k * sd && flux >= prev &&
             flux > peak * minRel && t - last > minGapNanos
         prev = flux

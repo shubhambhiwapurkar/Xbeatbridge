@@ -54,6 +54,11 @@ open class ShowConfig {
     @Volatile var gameMode = false
 
     @Volatile var autoZones = true
+    /**
+     * Auto Show engine: true = Live (a light jockey with generative looks that follow the
+     * music frame by frame), false = Classic (picks from the effect library).
+     */
+    @Volatile var liveEngine = true
     /** Manual mode: zone layout and second effect (null = BeatBridge picks a matching one). */
     @Volatile var zoneLayout = ZoneLayout.WHOLE
     @Volatile var effect2: Effect? = null
@@ -105,6 +110,7 @@ open class ShowConfig {
         "paletteShift" to paletteShift,
         "gameMode" to gameMode,
         "autoZones" to autoZones,
+        "live" to liveEngine,
         "zoneLayout" to zoneLayout.name,
         "effect2" to (effect2?.name ?: ""),
         "wledFx" to wledFx,
@@ -135,6 +141,7 @@ open class ShowConfig {
                 "paletteShift" -> paletteShift = unit(v)
                 "gameMode" -> gameMode = bool(v)
                 "autoZones" -> autoZones = bool(v)
+                "live" -> liveEngine = bool(v)
                 "zoneLayout" -> zoneLayout = ZoneLayout.valueOf(v.toString())
                 "effect2" -> effect2 = v?.toString()?.takeIf { it.isNotBlank() }?.let { Effect.valueOf(it) }
                 "wledFx" -> wledFx = num(v).toInt()

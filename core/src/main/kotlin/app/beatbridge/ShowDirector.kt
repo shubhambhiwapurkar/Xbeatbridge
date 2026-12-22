@@ -335,7 +335,7 @@ class ShowDirector(seed: Long = System.nanoTime()) {
             histPos = (histPos + 1) % midHistory.size
         }
         sectionFrames++
-        sectionBass += (f.bass - sectionBass) / min(sectionFrames, 200)
+        sectionBass += (f.bass - sectionBass) / min(sectionFrames, (200 * 0.0213f / max(dt, 1e-3f)).toInt().coerceAtLeast(1))
     }
 
     /** 0..1 how far a build-up has got (by beats when the tempo is locked: 8 bars = full). */

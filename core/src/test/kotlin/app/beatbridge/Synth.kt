@@ -170,7 +170,7 @@ class Synth(val rate: Int = 48000, seconds: Float) {
     }
 
     /** Runs the analyser over the whole buffer in 10 ms blocks; returns frames with their time in seconds. */
-    fun analyse(a: AudioAnalyzer = AudioAnalyzer(rate)): List<Pair<Float, AudioFrame>> {
+    fun analyse(a: AudioAnalyzer = AudioAnalyzer(rate, hopSize = DEFAULT_HOP)): List<Pair<Float, AudioFrame>> {
         val res = ArrayList<Pair<Float, AudioFrame>>()
         val block = rate / 100
         var i = 0
@@ -184,6 +184,9 @@ class Synth(val rate: Int = 48000, seconds: Float) {
     }
 
     companion object {
+        /** Analysis hop for the tests: BB_HOP=512 runs the whole suite at the apps' low-latency hop. */
+        val DEFAULT_HOP = System.getenv("BB_HOP")?.toIntOrNull() ?: 1024
+
         /** Four-on-the-floor: kick every beat, snare/clap on 2 and 4, open hats on the off-beats. */
         fun house(bpm: Float, seconds: Float, rate: Int = 48000): Pair<Synth, Map<String, List<Float>>> {
             val s = Synth(rate, seconds)

@@ -65,16 +65,19 @@ class GameDirector(seed: Long = 1L) {
     private var t = 0f
 
     // ---- level history (for jumps and decays) ----------------------------------------------
-    private val levels = FloatArray(64)          // ~1.4 s of levelDb
-    private val highs = FloatArray(64)           // and of highDb (2–10 kHz)
+    private val levels = FloatArray(256)         // ≥1.4 s of levelDb
+    private val highs = FloatArray(256)          // and of highDb (2–10 kHz)
     private var levelPos = 0
     private var frames = 0
-    private val sortTmp = FloatArray(32)
+    private val sortTmp = FloatArray(128)
+    /** Frames per 21 ms (the 1024-sample hop the frame counts below were tuned at): 2 at a 512 hop. */
+    private var fs = 1
+    private var dtAvg = 0.0213f
 
     /** 20th percentile of [ring] 0.55 s … 0.1 s ago: the floor a hit jumps from. */
     private fun floorOf(ring: FloatArray): Float {
         var k = 0
-        for (back in 5..26) {
+        for (back in 5 * fs..26 * fs) {
             if (back > frames) break
             sortTmp[k++] = ring[(levelPos - back + ring.size * 4) % ring.size]
         }
@@ -145,6 +148,8 @@ class GameDirector(seed: Long = 1L) {
 
     fun update(f: AudioFrame, dt: Float) {
         t += dt
+        dtAvg += (dt.coerceIn(0.002f, 0.1f) - dtAvg) * 0.05f
+        fs = (0.0213f / dtAvg + 0.5f).toInt().coerceIn(1, 4)
         events.clear()
         gearShift = false
         sceneChanged = false
@@ -176,9 +181,9 @@ class GameDirector(seed: Long = 1L) {
             val p = it.next()
             val age = t - p.start
             p.frames++
-            if (p.frames == 3 && (p.peak - p.floor >= 12f || p.highPeak - p.highFloor >= 15f)) hardOnset(p.start)
+            if (p.frames == 3 * fs && (p.peak - p.floor >= 12f || p.highPeak - p.highFloor >= 15f)) hardOnset(p.start)
             val rhythmic = t < rhythmicUntil
-            if (p.frames <= 3) {
+            if (p.frames <= 3 * fs) {
                 p.peak = max(p.peak, f.levelDb)
                 p.highPeak = max(p.highPeak, f.highDb)
                 p.flat = max(p.flat, f.flatness)
@@ -193,7 +198,7 @@ class GameDirector(seed: Long = 1L) {
 
             // Gunshot: sharp, noisy, not bass-heavy, gone within 0.25 s. The crack also stands
             // out on its own in the 2–10 kHz band, so a shot during an explosion's rumble counts.
-            if (p.frames >= 2 && age <= 0.25f && !p.onGrid && !rhythmic) {
+            if (p.frames >= 2 * fs && age <= 0.25f && !p.onGrid && !rhythmic) {
                 val whole = jump >= need && low <= 0.5f && p.flat >= (if (musicLike) 0.7f else 0.6f) && f.levelDb <= p.peak - 9f
                 val crack = highJump >= need && p.flat >= 0.45f && f.highDb <= p.highPeak - 10f
                 if (whole || crack) {
