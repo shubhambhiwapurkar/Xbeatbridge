@@ -114,7 +114,10 @@ fun LiveScreen(version: Int, bump: () -> Unit) {
                 Chips(ShowStyle.entries.map { it.label }, cfg.showStyle.ordinal) { cfg.showStyle = ShowStyle.entries[it]; changed(bump) }
                 SmallText(cfg.showStyle.blurb, modifier = Modifier.padding(top = 8.dp))
                 ToggleRow("Strobes and flashes", "Turn off if strobing bothers anyone in the room", cfg.allowStrobe) { cfg.allowStrobe = it; changed(bump) }
-                ToggleRow("Split long strips into zones", "Runs two effects at once on different parts of the strip, and joins them back up on the drop", cfg.autoZones) {
+                ToggleRow("Live engine", "On: new looks built live from the music, never the same twice. Off: Classic, picks from the effect list", cfg.liveEngine) {
+                    cfg.liveEngine = it; changed(bump)
+                }
+                if (!cfg.liveEngine) ToggleRow("Split long strips into zones", "Runs two effects at once on different parts of the strip, and joins them back up on the drop", cfg.autoZones) {
                     cfg.autoZones = it; changed(bump)
                 }
             }

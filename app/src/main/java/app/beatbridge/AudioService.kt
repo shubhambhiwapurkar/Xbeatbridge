@@ -202,7 +202,7 @@ class AudioService : Service() {
     private fun captureLoop(rec: AudioRecord) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         // Battery saver: ~30 analyses per second instead of ~47.
-        val hop = if (Settings.batterySaver) 1600 else 1024
+        val hop = if (Settings.batterySaver) 1600 else 512     // 512: ~94 analyses a second, ~11 ms between frames
         val analyzer = AudioAnalyzer(rec.sampleRate, fftSize = 2048, hopSize = hop)
         val shorts = ShortArray(512)
         val floats = FloatArray(512)

@@ -276,7 +276,10 @@ class MainActivity : Activity(), AudioService.Listener, AiDj.Listener {
             show.addView(toggleRow("Strobe & flashes", "Turn off if flashing light bothers anyone", Settings.allowStrobe) {
                 Settings.allowStrobe = it; save()
             })
-            show.addView(toggleRow("Split long strips into zones", "Runs two effects at once on different parts of the strip, and joins them back up on the drop", Settings.autoZones) {
+            show.addView(toggleRow("Live engine", "On: new looks built live from the music, never the same twice. Off: Classic, picks from the effect list", Settings.liveEngine) {
+                Settings.liveEngine = it; save(); renderLiveDynamic()
+            })
+            if (!Settings.liveEngine) show.addView(toggleRow("Split long strips into zones", "Runs two effects at once on different parts of the strip, and joins them back up on the drop", Settings.autoZones) {
                 Settings.autoZones = it; save()
             })
         } else {

@@ -62,7 +62,7 @@ object DesktopShow {
 
     private fun onSamples(buf: FloatArray, n: Int, rate: Int) {
         var a = analyzer
-        if (a == null || a.sampleRate != rate) { a = AudioAnalyzer(rate); analyzer = a }
+        if (a == null || a.sampleRate != rate) { a = AudioAnalyzer(rate, hopSize = 512); analyzer = a }
         a.sensitivity = DesktopConfig.sensitivity
         tap?.invoke(buf, n, rate)
         a.process(buf, 0, n, System.nanoTime()) { frame ->
